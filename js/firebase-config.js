@@ -1,20 +1,17 @@
-// ค่าตั้งต้น Firebase Spark (ฟรี ไม่ต้องผูกบัตรเครดิต) สำหรับโหมดเล่นออนไลน์ของ ศึกโรงเรียน (Phase 4–5)
-// วิธีตั้งค่าภายใน 3 นาที:
-// 1. เข้า https://console.firebase.google.com/ -> Create Project (เลือกแผน Spark ฟรี)
-// 2. เปิด Authentication -> Sign-in method -> Anonymous -> Enable
-// 3. เปิด Realtime Database -> Create Database -> กด Rules แล้ววางเนื้อหาจากไฟล์ database.rules.json
-// 4. ไปที่ Project Settings -> Your apps -> Web (</>) -> คัดลอกค่ามาแทนที่ด้านล่าง
+// ค่าตั้งต้น Firebase Spark (แผนฟรี) สำหรับโหมดเล่นออนไลน์ของ ศึกโรงเรียน (Phase 4–5)
+// โปรเจกต์: school-clash-rts-th-8ffda (Realtime Database โซนสิงคโปร์ asia-southeast1 + Anonymous Auth)
+// หมายเหตุ: ค่าในไฟล์นี้เป็นตัวระบุ Web App ฝั่งไคลเอนต์ ความปลอดภัยทั้งหมดคุมโดย Firebase Auth + database.rules.json
 (function (root) {
   'use strict';
 
   const FIREBASE_CONFIG = {
-    apiKey: '',
-    authDomain: '',
-    databaseURL: '',
-    projectId: '',
-    storageBucket: '',
-    messagingSenderId: '',
-    appId: ''
+    apiKey: 'AIzaSyBeAY4eBncheevhAf-sklzCbbi_s_sJVnk',
+    authDomain: 'school-clash-rts-th-8ffda.firebaseapp.com',
+    databaseURL: 'https://school-clash-rts-th-8ffda-default-rtdb.asia-southeast1.firebasedatabase.app',
+    projectId: 'school-clash-rts-th-8ffda',
+    storageBucket: 'school-clash-rts-th-8ffda.firebasestorage.app',
+    messagingSenderId: '53849296787',
+    appId: '1:53849296787:web:5a2549a1d96d51ad2ae266'
   };
 
   // ตรวจสอบว่าผู้ใช้กรอกค่า Firebase ครบพร้อมออนไลน์จริงหรือยัง
