@@ -51,7 +51,7 @@
         this.load.image(buildings[i], './assets/buildings/' + buildings[i] + '.png');
       }
 
-      // ตัวละครนักเรียน 4 สี + หัวโจก 4 ตัว + อาวุธ 2 ชิ้น (10 ไฟล์)
+      // ตัวละครนักเรียน 4 สี + หัวโจก 4 ตัว + อาวุธ 2 ชิ้น (10 ไฟล์ภาพเดี่ยวสำหรับไอคอน/อ้างอิง)
       const sprites = [
         'student_red', 'student_blue', 'student_green', 'student_yellow',
         'leader_red', 'leader_blue', 'leader_green', 'leader_yellow',
@@ -59,6 +59,24 @@
       ];
       for (let i = 0; i < sprites.length; i++) {
         this.load.image(sprites[i], './assets/sprites/' + sprites[i] + '.png');
+      }
+
+      // โหลด Sprite Sheet 8 เฟรม (Idle 2 + Walk 4 + Attack 2) ของตัวละครทั้ง 8 ตัว
+      const studentSheets = ['student_red', 'student_blue', 'student_green', 'student_yellow'];
+      for (let i = 0; i < studentSheets.length; i++) {
+        this.load.spritesheet(
+          studentSheets[i] + '_sheet',
+          './assets/sprites/' + studentSheets[i] + '_sheet.png',
+          { frameWidth: 96, frameHeight: 116 }
+        );
+      }
+      const leaderSheets = ['leader_red', 'leader_blue', 'leader_green', 'leader_yellow'];
+      for (let i = 0; i < leaderSheets.length; i++) {
+        this.load.spritesheet(
+          leaderSheets[i] + '_sheet',
+          './assets/sprites/' + leaderSheets[i] + '_sheet.png',
+          { frameWidth: 120, frameHeight: 144 }
+        );
       }
 
       // ไอคอนร้านค้า 3 ไฟล์
@@ -103,6 +121,9 @@
 
       this.uiCam = this.cameras.add(0, 0, CONFIG.GAME_WIDTH, CONFIG.GAME_HEIGHT, false, 'uiCamera');
       this.uiCam.ignore(this.worldLayer);
+
+      // ลงทะเบียนแอนิเมชันยืนหายใจ เดินก้าวขา และง้าง-พุ่งตี สำหรับตัวละครทั้ง 8 ตัว
+      this.registerUnitAnimations();
 
       // สร้างสถานะเกมเริ่มต้น
       this.resetMatchState(this.matchSeed);
@@ -439,12 +460,50 @@
       }
     }
 
-    // สร้างชุดกราฟิกยูนิต 1 ตัว (เงา, วงแหวนเลือก, ตัวละคร PNG, อาวุธ PNG ซ้อนมือ, หลอดเลือด, เกราะ, ดาวสตัน)
+    // ลงทะเบียนชุดแอนิเมชัน Phaser 3 (idle / walk / attack) ให้ครบทั้ง 8 ตัวละคร
+    registerUnitAnimations() {
+      const charKeys = [
+        'student_red', 'student_blue', 'student_green', 'student_yellow',
+        'leader_red', 'leader_blue', 'leader_green', 'leader_yellow'
+      ];
+      for (let i = 0; i < charKeys.length; i++) {
+        const key = charKeys[i];
+        const sheetKey = key + '_sheet';
+
+        if (!this.anims.exists('idle_' + key)) {
+          this.anims.create({
+            key: 'idle_' + key,
+            frames: this.anims.generateFrameNumbers(sheetKey, { frames: [0, 1] }),
+            frameRate: 3,
+            repeat: -1
+          });
+        }
+        if (!this.anims.exists('walk_' + key)) {
+          this.anims.create({
+            key: 'walk_' + key,
+            frames: this.anims.generateFrameNumbers(sheetKey, { frames: [2, 3, 4, 5] }),
+            frameRate: 9,
+            repeat: -1
+          });
+        }
+        if (!this.anims.exists('attack_' + key)) {
+          this.anims.create({
+            key: 'attack_' + key,
+            frames: this.anims.generateFrameNumbers(sheetKey, { frames: [6, 7, 7, 0] }),
+            frameRate: 14,
+            repeat: 0
+          });
+        }
+      }
+    }
+
+    // สร้างชุดกราฟิกยูนิต 1 ตัว (เงา, วงแหวนเลือก, Sprite แอนิเมชัน 8 เฟรม, อาวุธซ้อนมือ, หลอดเลือด, เกราะ, ดาวสตัน)
     createUnitVisual(unit) {
       const player = this.state.players[unit.owner];
       const schoolCfg = CONFIG.SCHOOLS[player.school];
       const isLeader = unit.role === 'leader';
       const assetKey = isLeader ? schoolCfg.leaderAsset : schoolCfg.studentAsset;
+      const sheetKey = assetKey + '_sheet';
       const iso = this.worldToIso(unit.x, unit.y);
 
       const container = this.add.container(iso.x, iso.y);
@@ -463,13 +522,14 @@
       selectRing.setStrokeStyle(2.5, isLeader ? 0xfacc15 : 0x22c55e, 1);
       selectRing.setVisible(false);
 
-      // ตัวละคร PNG ต้นฉบับ
-      const body = this.add.image(0, 0, assetKey);
-      body.setOrigin(0.5, 0.92);
+      // ตัวละครแบบ Animated Sprite (8 เฟรม: Idle + Walk Stride + Attack Punch)
+      const body = this.add.sprite(0, 0, sheetKey, 0);
+      body.setOrigin(0.5, 0.94);
       const baseScale = isLeader ? 0.56 : 0.50;
       body.setScale(baseScale);
+      body.play('idle_' + assetKey);
 
-      // Sprite อาวุธ PNG ซ้อนที่มือ (ไม้หน้าสาม / กระบองเหล็ก) พร้อมหมุนเหวี่ยงตอนตี
+      // Sprite อาวุธ PNG ซ้อนที่มือ (ไม้หน้าสาม / กระบองเหล็ก) พร้อมหมุนง้างและฟาดตอนตี
       const weaponSprite = this.add.image(isLeader ? 16 : 12, isLeader ? -34 : -26, 'weapon_wood');
       weaponSprite.setOrigin(0.18, 0.82);
       weaponSprite.setScale(isLeader ? 0.56 : 0.48);
@@ -515,11 +575,26 @@
         hpW: hpW,
         jacketBadge: jacketBadge,
         stunText: stunText,
+        assetKey: assetKey,
+        sheetKey: sheetKey,
         baseScale: baseScale,
         isLeader: isLeader,
+        animState: 'idle',
+        attackAnimTimer: 0,
         swingTimer: 0,
-        lastX: unit.x,
-        lastY: unit.y,
+        swingDuration: 0.30,
+        lungeX: 0,
+        lungeY: 0,
+        recoilTimer: 0,
+        recoilX: 0,
+        recoilY: 0,
+        hitFlashTimer: 0,
+        dustTimer: 0.1,
+        moveGraceTimer: 0,
+        renderX: unit.x,
+        renderY: unit.y,
+        prevLogicX: unit.x,
+        prevLogicY: unit.y,
         walkPhase: unit.id * 1.7
       };
       this.unitVisuals.set(unit.id, vis);
@@ -1298,7 +1373,111 @@
       });
     }
 
-    // แปลงอีเวนต์จาก GameLogic เป็นแอนิเมชันเหวี่ยงอาวุธ คลื่นสกิล และข้อความแจ้งเตือน
+    // เอฟเฟกต์ฝุ่นใต้เท้าขณะเดินหรือวิ่งเร็ว
+    spawnFootstepDust(wx, wy, fast) {
+      const iso = this.worldToIso(wx, wy);
+      const color = fast ? 0xfef08a : 0xe2e8f0;
+      const puff = this.add.ellipse(iso.x, iso.y + 1, fast ? 14 : 10, fast ? 7 : 5, color, fast ? 0.65 : 0.42);
+      puff.setDepth(wx + wy - 20);
+      this.worldLayer.add(puff);
+      this.tweens.add({
+        targets: puff,
+        scaleX: fast ? 2.1 : 1.7,
+        scaleY: fast ? 1.8 : 1.5,
+        y: iso.y - 6,
+        alpha: 0,
+        duration: fast ? 260 : 320,
+        ease: 'Quad.easeOut',
+        onComplete: function () { puff.destroy(); }
+      });
+    }
+
+    // เอฟเฟกต์รอยฟาดอาวุธ / ดาวกระแทกหมัด ณ จุดปะทะ
+    spawnAttackSlashVfx(fromIso, toIso, weapon, depthVal) {
+      const mx = fromIso.x * 0.35 + toIso.x * 0.65;
+      const my = (fromIso.y - 26) * 0.35 + (toIso.y - 26) * 0.65;
+      const angle = Math.atan2(toIso.y - fromIso.y, toIso.x - fromIso.x);
+
+      const gfx = this.add.graphics();
+      gfx.setPosition(mx, my);
+      gfx.setRotation(angle);
+      gfx.setDepth(depthVal + 1200);
+      this.worldLayer.add(gfx);
+
+      if (weapon === 'baton') {
+        // รอยฟาดกระบองเหล็กสีฟ้า-ขาวสว่างพร้อมประกายไฟ
+        gfx.lineStyle(5, 0x38bdf8, 0.95);
+        gfx.beginPath();
+        gfx.arc(-6, 0, 26, -1.15, 1.15, false);
+        gfx.strokePath();
+        gfx.lineStyle(2.5, 0xffffff, 1);
+        gfx.beginPath();
+        gfx.arc(-4, 0, 22, -0.95, 0.95, false);
+        gfx.strokePath();
+      } else if (weapon === 'wood') {
+        // รอยฟาดไม้หน้าสามสีส้ม-ทองโค้งกว้าง
+        gfx.lineStyle(5, 0xf59e0b, 0.95);
+        gfx.beginPath();
+        gfx.arc(-6, 0, 24, -1.1, 1.1, false);
+        gfx.strokePath();
+        gfx.lineStyle(2, 0xfef08a, 1);
+        gfx.beginPath();
+        gfx.arc(-4, 0, 19, -0.9, 0.9, false);
+        gfx.strokePath();
+      } else {
+        // ดาวปะทะหมัดเปล่าสไตล์การ์ตูนแอ็กชัน
+        gfx.fillStyle(0xfef08a, 0.95);
+        gfx.lineStyle(2, 0xf97316, 1);
+        gfx.beginPath();
+        const spikes = 6;
+        for (let i = 0; i < spikes * 2; i++) {
+          const r = i % 2 === 0 ? 15 : 6;
+          const a = (i * Math.PI) / spikes;
+          const px = Math.cos(a) * r;
+          const py = Math.sin(a) * r;
+          if (i === 0) gfx.moveTo(px, py);
+          else gfx.lineTo(px, py);
+        }
+        gfx.closePath();
+        gfx.fillPath();
+        gfx.strokePath();
+      }
+
+      this.tweens.add({
+        targets: gfx,
+        scaleX: 1.35,
+        scaleY: 1.35,
+        alpha: 0,
+        duration: 210,
+        ease: 'Cubic.easeOut',
+        onComplete: function () { gfx.destroy(); }
+      });
+    }
+
+    // เอฟเฟกต์ตัวละครล้มกระเด็น (KO tumble) ตอนถูกตีจน HP หมด
+    spawnKoTumble(vis, dir) {
+      if (!vis || !vis.container) return;
+      const ghost = this.add.sprite(vis.container.x, vis.container.y, vis.sheetKey, 6);
+      ghost.setOrigin(0.5, 0.94);
+      ghost.setScale(vis.baseScale);
+      ghost.setFlipX(dir < 0);
+      ghost.setTint(0xfca5a5);
+      ghost.setDepth(vis.container.depth + 20);
+      this.worldLayer.add(ghost);
+
+      this.tweens.add({
+        targets: ghost,
+        x: ghost.x - dir * 32,
+        y: ghost.y - 18,
+        angle: -dir * 78,
+        alpha: 0,
+        duration: 420,
+        ease: 'Cubic.easeOut',
+        onComplete: function () { ghost.destroy(); }
+      });
+    }
+
+    // แปลงอีเวนต์จาก GameLogic เป็นแอนิเมชันต่อย/เหวี่ยงอาวุธ รอยฟาด กระเด็น-กระพริบ คลื่นสกิล และข้อความแจ้งเตือน
     handleLogicEvents(events) {
       if (!Array.isArray(events) || events.length === 0) return;
 
@@ -1307,10 +1486,71 @@
 
         if (ev.type === 'hit' || ev.type === 'baseHit') {
           const attackerVis = this.unitVisuals.get(ev.attackerId);
+          const targetIso = this.worldToIso(ev.x, ev.y);
+
           if (attackerVis) {
-            attackerVis.swingTimer = 0.26;
+            // คำนวณทิศพุ่งตัวจริงตามแกน Isometric ไปยังเป้าหมาย
+            const dx = targetIso.x - attackerVis.container.x;
+            const dy = targetIso.y - attackerVis.container.y;
+            const d = Math.hypot(dx, dy) || 1;
+            attackerVis.lungeX = (dx / d) * 14;
+            attackerVis.lungeY = (dy / d) * 9;
+            attackerVis.swingTimer = attackerVis.swingDuration;
+            attackerVis.attackAnimTimer = 0.32;
+            attackerVis.animState = 'attack';
+            attackerVis.body.play('attack_' + attackerVis.assetKey, false);
+
+            // วาดรอยฟาดอาวุธหรือดาวหมัด ณ จุดปะทะ
+            this.spawnAttackSlashVfx(
+              { x: attackerVis.container.x, y: attackerVis.container.y },
+              targetIso,
+              ev.weapon,
+              ev.x + ev.y
+            );
           }
+
+          // เป้าหมายที่ถูกตีจะกระเด็นถอยหลัง + กระพริบขาวชั่วขณะ
+          if (ev.type === 'hit') {
+            const targetVis = this.unitVisuals.get(ev.targetId);
+            if (targetVis) {
+              const fromX = attackerVis ? attackerVis.container.x : targetIso.x - 10;
+              const fromY = attackerVis ? attackerVis.container.y : targetIso.y;
+              const rdx = targetVis.container.x - fromX;
+              const rdy = targetVis.container.y - fromY;
+              const rd = Math.hypot(rdx, rdy) || 1;
+              targetVis.recoilTimer = 0.16;
+              targetVis.recoilX = (rdx / rd) * 9;
+              targetVis.recoilY = (rdy / rd) * 6;
+              targetVis.hitFlashTimer = 0.085;
+              targetVis.body.setTint(0xff8a8a);
+            }
+          } else if (ev.type === 'baseHit') {
+            // สั่นและกระพริบอาคารโรงเรียนเมื่อถูกโจมตี
+            const zVis = this.zoneVisuals.get(ev.zoneId);
+            if (zVis && zVis.sprite) {
+              const baseIso = this.worldToIso(ev.x, ev.y);
+              zVis.sprite.setTint(0xfca5a5);
+              this.tweens.add({
+                targets: zVis.sprite,
+                x: baseIso.x + 5,
+                duration: 45,
+                yoyo: true,
+                repeat: 1,
+                onComplete: function () {
+                  zVis.sprite.setX(baseIso.x);
+                  if (ev.hp > 0) zVis.sprite.clearTint();
+                }
+              });
+            }
+          }
+
           this.spawnFloatingText(ev.x, ev.y, '-' + ev.damage, ev.weapon === 'baton' ? '#fde047' : '#fb7185');
+        } else if (ev.type === 'kill') {
+          const deadVis = this.unitVisuals.get(ev.victimId);
+          if (deadVis) {
+            const dir = deadVis.body.flipX ? -1 : 1;
+            this.spawnKoTumble(deadVis, dir);
+          }
         } else if (ev.type === 'heal') {
           this.spawnFloatingText(ev.x, ev.y, '+' + ev.amount, '#4ade80');
         } else if (ev.type === 'stun') {
@@ -1431,28 +1671,110 @@
           vis = this.createUnitVisual(u);
         }
 
-        const iso = this.worldToIso(u.x, u.y);
-        vis.container.setPosition(iso.x, iso.y);
-        vis.container.setDepth(u.x + u.y + 10);
-
-        // คำนวณจังหวะโยกตัวเวลาเดิน
-        const movedDist = Math.hypot(u.x - vis.lastX, u.y - vis.lastY);
-        vis.lastX = u.x;
-        vis.lastY = u.y;
-        const isMoving = movedDist > 0.25 && u.stunTimer <= 0;
-        if (isMoving) {
-          vis.walkPhase += dtSec * (u.hasShoes || u.buffSpdTimer > 0 ? 15 : 11);
+        // ตรวจการเคลื่อนที่จากพิกัดตรรกะจริง + หน่วงจังหวะ 0.14 วิ เพื่อไม่ให้แอนิเมชันเดินสะดุดระหว่าง 20Hz logic กับ 60fps render
+        const logicMoved = Math.hypot(u.x - vis.prevLogicX, u.y - vis.prevLogicY);
+        if (logicMoved > 0.35 && u.stunTimer <= 0) {
+          vis.prevLogicX = u.x;
+          vis.prevLogicY = u.y;
+          vis.moveGraceTimer = 0.14;
+        } else if (dtSec > 0) {
+          vis.moveGraceTimer = Math.max(0, vis.moveGraceTimer - dtSec);
         }
-        const bobY = isMoving ? -Math.abs(Math.sin(vis.walkPhase)) * 5 : 0;
-        const walkRot = isMoving ? Math.sin(vis.walkPhase) * 0.06 : 0;
+
+        // เกลี่ยตำแหน่งแสดงผล (renderX, renderY) ให้เดินลื่น 60fps
+        if (dtSec <= 0 || Math.hypot(u.x - vis.renderX, u.y - vis.renderY) > 120) {
+          vis.renderX = u.x;
+          vis.renderY = u.y;
+        } else {
+          const lerpT = Math.min(1, dtSec * 22);
+          vis.renderX += (u.x - vis.renderX) * lerpT;
+          vis.renderY += (u.y - vis.renderY) * lerpT;
+        }
+
+        const iso = this.worldToIso(vis.renderX, vis.renderY);
+
+        // คำนวณแรงถอยกระเด็น (recoil) และแรงพุ่งตี (lunge)
+        let offX = 0;
+        let offY = 0;
+        if (vis.recoilTimer > 0) {
+          vis.recoilTimer = Math.max(0, vis.recoilTimer - dtSec);
+          const rRatio = vis.recoilTimer / 0.16;
+          offX += vis.recoilX * rRatio;
+          offY += vis.recoilY * rRatio;
+        }
+        if (vis.swingTimer > 0) {
+          vis.swingTimer = Math.max(0, vis.swingTimer - dtSec);
+          const prog = 1 - vis.swingTimer / vis.swingDuration;
+          // 0..0.28 = ง้างถอยหลัง, 0.28..0.72 = พุ่งโจมตีไปด้านหน้า, 0.72..1 = ดึงกลับ
+          const lungeCurve = prog < 0.28
+            ? -(prog / 0.28) * 0.35
+            : Math.sin(((prog - 0.28) / 0.72) * Math.PI);
+          offX += vis.lungeX * lungeCurve;
+          offY += vis.lungeY * lungeCurve;
+        }
+
+        vis.container.setPosition(iso.x + offX, iso.y + offY);
+        vis.container.setDepth(vis.renderX + vis.renderY + 10);
+
+        // ล้างเอฟเฟกต์กระพริบขาวตอนโดนตีเมื่อครบเวลา
+        if (vis.hitFlashTimer > 0) {
+          vis.hitFlashTimer = Math.max(0, vis.hitFlashTimer - dtSec);
+          if (vis.hitFlashTimer <= 0) {
+            vis.body.clearTint();
+          }
+        }
+
+        // สลับแอนิเมชัน Sprite Sheet: attack > walk > idle (พร้อมจังหวะฝุ่นเท้าตอนเดิน)
+        const isFast = u.hasShoes || u.buffSpdTimer > 0;
+        const isMoving = vis.moveGraceTimer > 0 && u.stunTimer <= 0;
+        if (vis.attackAnimTimer > 0) {
+          vis.attackAnimTimer = Math.max(0, vis.attackAnimTimer - dtSec);
+        }
+
+        const desiredState = vis.attackAnimTimer > 0
+          ? 'attack'
+          : isMoving
+            ? 'walk'
+            : 'idle';
+
+        if (desiredState !== vis.animState) {
+          vis.animState = desiredState;
+          if (desiredState === 'walk') {
+            vis.body.play('walk_' + vis.assetKey, true);
+          } else if (desiredState === 'idle') {
+            vis.body.play('idle_' + vis.assetKey, true);
+          } else if (desiredState === 'attack') {
+            vis.body.play('attack_' + vis.assetKey, false);
+          }
+        }
+        // เร่งความเร็วเฟรมเดินเมื่อใส่รองเท้าผ้าใบหรือเปิดสกิลสายฟ้า
+        if (vis.animState === 'walk' && vis.body.anims) {
+          vis.body.anims.timeScale = isFast ? 1.35 : 1.0;
+        } else if (vis.body.anims) {
+          vis.body.anims.timeScale = 1.0;
+        }
+
+        // ปล่อยฝุ่นใต้เท้าตามจังหวะเดิน
+        if (isMoving && dtSec > 0) {
+          vis.walkPhase += dtSec * (isFast ? 14 : 10);
+          vis.dustTimer -= dtSec;
+          if (vis.dustTimer <= 0) {
+            vis.dustTimer = isFast ? 0.14 : 0.24;
+            this.spawnFootstepDust(vis.renderX, vis.renderY, isFast);
+          }
+        }
+
+        const bobY = isMoving ? -Math.abs(Math.sin(vis.walkPhase)) * 3.5 : 0;
+        const shadowScale = isMoving ? 1 - Math.abs(Math.sin(vis.walkPhase)) * 0.14 : 1;
+        vis.shadow.setScale(shadowScale);
 
         // พลิกซ้าย-ขวาตาม u.facing
         const dir = u.facing >= 0 ? 1 : -1;
         vis.body.setFlipX(dir < 0);
-        vis.body.setY(bobY);
-        vis.body.setRotation(walkRot);
+        vis.body.setPosition(0, bobY);
+        vis.body.setRotation(u.stunTimer > 0 ? Math.sin(this.simTime * 22) * 0.12 : 0);
 
-        // ซ้อน Sprite อาวุธที่มือ (weapon_wood / weapon_baton) พร้อมแอนิเมชันเหวี่ยงฟาดตอนตี
+        // ซ้อน Sprite อาวุธที่มือ (weapon_wood / weapon_baton) พร้อมจังหวะง้าง-เหวี่ยงฟาดซิงก์กับเฟรมโจมตี
         if (u.weapon) {
           const weaponKey = u.weapon === 'baton' ? 'weapon_baton' : 'weapon_wood';
           if (vis.weaponSprite.texture.key !== weaponKey) {
@@ -1462,26 +1784,38 @@
           vis.weaponSprite.setFlipX(dir < 0);
           vis.weaponSprite.setOrigin(dir >= 0 ? 0.18 : 0.82, 0.82);
 
-          let swingAngle = 0;
+          let swingAngle = isMoving ? Math.sin(vis.walkPhase) * 0.22 * dir : 0;
+          let wOffX = 0;
+          let wOffY = 0;
           if (vis.swingTimer > 0) {
-            vis.swingTimer = Math.max(0, vis.swingTimer - dtSec);
-            const prog = 1 - vis.swingTimer / 0.26;
-            swingAngle = Math.sin(prog * Math.PI) * 1.35 * dir;
-            vis.body.setX(Math.sin(prog * Math.PI) * 5 * dir);
-          } else {
-            vis.body.setX(0);
+            const prog = 1 - vis.swingTimer / vis.swingDuration;
+            if (prog < 0.28) {
+              // ช่วงง้างถอยหลัง
+              const t = prog / 0.28;
+              swingAngle = -1.05 * t * dir;
+              wOffX = -5 * t * dir;
+              wOffY = -6 * t;
+            } else if (prog < 0.72) {
+              // ช่วงฟาดเหวี่ยงลงเต็มแรง
+              const t = (prog - 0.28) / 0.44;
+              swingAngle = (-1.05 + 2.65 * t) * dir;
+              wOffX = (-5 + 14 * t) * dir;
+              wOffY = -6 + 10 * t;
+            } else {
+              // ช่วงดึงอาวุธกลับสู่ท่าการ์ด
+              const t = (prog - 0.72) / 0.28;
+              swingAngle = 1.60 * (1 - t) * dir;
+              wOffX = 9 * (1 - t) * dir;
+              wOffY = 4 * (1 - t);
+            }
           }
-          vis.weaponSprite.setPosition((vis.isLeader ? 17 : 13) * dir, (vis.isLeader ? -34 : -26) + bobY);
+          vis.weaponSprite.setPosition(
+            (vis.isLeader ? 17 : 13) * dir + wOffX,
+            (vis.isLeader ? -34 : -26) + bobY + wOffY
+          );
           vis.weaponSprite.setRotation(swingAngle);
         } else {
           vis.weaponSprite.setVisible(false);
-          if (vis.swingTimer > 0) {
-            vis.swingTimer = Math.max(0, vis.swingTimer - dtSec);
-            const prog = 1 - vis.swingTimer / 0.26;
-            vis.body.setX(Math.sin(prog * Math.PI) * 6 * dir);
-          } else {
-            vis.body.setX(0);
-          }
         }
 
         // อัปเดตหลอดเลือด เกราะ วงแหวนเลือก ออร่าบัฟ และดาวสตัน
