@@ -1266,9 +1266,13 @@
       for (let i = 0; i < state.zones.length; i++) {
         const z = state.zones[i];
         if (z.owner === p.slot) {
-          zonesOwned++;
           if (z.type === 'school') {
             baseHp = Math.round(z.hp);
+            if (z.hp > 0) {
+              zonesOwned++;
+            }
+          } else {
+            zonesOwned++;
           }
         }
       }

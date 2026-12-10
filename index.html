@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ศึกโรงเรียน (School Clash) — Isometric RTS</title>
+  <!-- ไอคอนแท็บแบบ SVG ฝังในหน้าเพื่อไม่ให้เกิดคำขอ favicon 404 -->
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23E74C3C'/%3E%3Cpolygon points='36,10 18,36 31,36 26,54 46,28 33,28' fill='%23FACC15' stroke='%23181F2C' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E"
+  />
+  <!-- ฟอนต์ภาษาไทย Kanit จาก Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="game-container" aria-label="สนามเกม ศึกโรงเรียน Isometric RTS"></div>
+
+  <!-- โหลด Phaser 3.80.1 จาก CDN ตามข้อกำหนด (ไม่ใช้ build/npm) -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+
+  <!-- โหลดชั้นข้อมูลและตรรกะเกมล้วนก่อนชั้นฉาก Phaser -->
+  <script src="./js/config.js"></script>
+  <script src="./js/maps.js"></script>
+  <script src="./js/logic.js"></script>
+  <script src="./js/bot.js"></script>
+  <script src="./js/scenes/GameScene.js"></script>
+
+  <script>
+    // เริ่มต้นตัวเกม Phaser 3 แนวนอนมาตรฐาน 1280x720
+    (function () {
+      'use strict';
+      const CONFIG = window.SchoolClashConfig;
+      const game = new Phaser.Game({
+        type: Phaser.AUTO,
+        parent: 'game-container',
+        width: CONFIG.GAME_WIDTH,
+        height: CONFIG.GAME_HEIGHT,
+        backgroundColor: '#1e293b',
+        antialias: true,
+        roundPixels: false,
+        scale: {
+          mode: Phaser.Scale.FIT,
+          autoCenter: Phaser.Scale.CENTER_BOTH
+        },
+        scene: [window.SchoolClashGameScene]
+      });
+
+      // ปิดเมนูคลิกขวาของเบราว์เซอร์บนพื้นที่เกม เพื่อให้คลิกขวาสั่งเดิน/โจมตีได้ลื่น
+      const container = document.getElementById('game-container');
+      if (container) {
+        container.addEventListener('contextmenu', function (ev) {
+          ev.preventDefault();
+        });
+      }
+
+      window.__schoolClashGame = game;
+    })();
+  </script>
+</body>
+</html>
