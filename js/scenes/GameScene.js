@@ -35,12 +35,41 @@
   class GameScene extends Phaser.Scene {
     constructor() {
       super({ key: 'GameScene' });
+      this.mode = 'offline';
+      this.isOnline = false;
+      this.isHost = true;
+      this.net = null;
       this.humanSlot = 0;
+      this.selectedSchool = 'lightning';
+      this.playerName = 'หัวโจกหน้าใหม่';
+      this.botLevel = 'normal';
+      this.mapId = 'map01';
       this.mapData = MAPS_API.MAPS.map01;
       this.matchSeed = 20261210;
+      this.initialOnlineState = null;
     }
 
-    // โหลดภาพ PNG ต้นฉบับทั้ง 22 ไฟล์จาก assets/
+    init(data) {
+      const d = data || {};
+      this.mode = d.mode === 'online' ? 'online' : 'offline';
+      this.isOnline = this.mode === 'online' && Boolean(d.net);
+      this.net = this.isOnline ? d.net : null;
+      this.isHost = this.isOnline ? Boolean(d.isHost) : true;
+      this.playerName = d.playerName || 'หัวโจกหน้าใหม่';
+      this.botLevel = d.botLevel || 'normal';
+      const chosenSchool = d.schoolId || 'lightning';
+      const idx = CONFIG.SCHOOL_ORDER.indexOf(chosenSchool);
+      this.humanSlot = typeof d.humanSlot === 'number' ? d.humanSlot : (idx !== -1 ? idx : 0);
+      this.selectedSchool = CONFIG.SCHOOL_ORDER[this.humanSlot] || 'lightning';
+      this.mapId = (d.mapId && MAPS_API.MAPS[d.mapId]) ? d.mapId : 'map01';
+      this.mapData = MAPS_API.MAPS[this.mapId];
+      this.initialOnlineState = d.initialState || null;
+      if (typeof d.seed === 'number') {
+        this.matchSeed = d.seed;
+      }
+    }
+
+    // โหลดภาพ PNG ทั้งหมดจาก assets/ (ข้ามไฟล์ที่ BootScene โหลดไว้แล้วเพื่อไม่ให้ซ้ำซ้อน)
     preload() {
       // อาคารและโซน 9 ไฟล์
       const buildings = [
@@ -48,7 +77,9 @@
         'infirmary', 'cafeteria', 'shop_zone', 'football_field', 'tree'
       ];
       for (let i = 0; i < buildings.length; i++) {
-        this.load.image(buildings[i], './assets/buildings/' + buildings[i] + '.png');
+        if (!this.textures.exists(buildings[i])) {
+          this.load.image(buildings[i], './assets/buildings/' + buildings[i] + '.png');
+        }
       }
 
       // ตัวละครนักเรียน 4 สี + หัวโจก 4 ตัว + อาวุธ 4 ชิ้น (12 ไฟล์ภาพเดี่ยวสำหรับไอคอน/อาวุธ)
@@ -58,55 +89,86 @@
         'weapon_wood', 'weapon_baton', 'weapon_broom', 'weapon_baseballBat'
       ];
       for (let i = 0; i < sprites.length; i++) {
-        this.load.image(sprites[i], './assets/sprites/' + sprites[i] + '.png');
+        if (!this.textures.exists(sprites[i])) {
+          this.load.image(sprites[i], './assets/sprites/' + sprites[i] + '.png');
+        }
       }
 
       // โหลด Sprite Sheet 8 เฟรม (Idle 2 + Walk 4 + Attack 2) ของตัวละครทั้ง 8 ตัว
       const studentSheets = ['student_red', 'student_blue', 'student_green', 'student_yellow'];
       for (let i = 0; i < studentSheets.length; i++) {
-        this.load.spritesheet(
-          studentSheets[i] + '_sheet',
-          './assets/sprites/' + studentSheets[i] + '_sheet.png',
-          { frameWidth: 96, frameHeight: 116 }
-        );
+        const key = studentSheets[i] + '_sheet';
+        if (!this.textures.exists(key)) {
+          this.load.spritesheet(
+            key,
+            './assets/sprites/' + key + '.png',
+            { frameWidth: 96, frameHeight: 116 }
+          );
+        }
       }
       const leaderSheets = ['leader_red', 'leader_blue', 'leader_green', 'leader_yellow'];
       for (let i = 0; i < leaderSheets.length; i++) {
-        this.load.spritesheet(
-          leaderSheets[i] + '_sheet',
-          './assets/sprites/' + leaderSheets[i] + '_sheet.png',
-          { frameWidth: 120, frameHeight: 144 }
-        );
+        const key = leaderSheets[i] + '_sheet';
+        if (!this.textures.exists(key)) {
+          this.load.spritesheet(
+            key,
+            './assets/sprites/' + key + '.png',
+            { frameWidth: 120, frameHeight: 144 }
+          );
+        }
       }
 
       // ไอคอนร้านค้า 5 ไฟล์ (รวมเสื้อช็อปบุซับและเกราะอกเคนโด้ตามดีไซน์ Codex)
       const icons = ['icon_jacket', 'icon_workCoat', 'icon_kendoVest', 'icon_shoes', 'icon_drink'];
       for (let i = 0; i < icons.length; i++) {
-        this.load.image(icons[i], './assets/icons/' + icons[i] + '.png');
+        if (!this.textures.exists(icons[i])) {
+          this.load.image(icons[i], './assets/icons/' + icons[i] + '.png');
+        }
       }
+    }
+
+    // หาจุดศูนย์กลางกล้องเริ่มต้นหน้าประตูโรงเรียนของผู้เล่น (รองรับทั้ง 4 โรงเรียนและทั้ง map01/map02)
+    getHumanBaseCameraTarget() {
+      const z = this.mapData.zones.find(function (zone) {
+        return zone.type === 'school' && zone.initialOwner === this.humanSlot;
+      }.bind(this)) || this.mapData.zones[this.humanSlot] || this.mapData.zones[0];
+      return {
+        x: z.x + (typeof z.spawnOffsetX === 'number' ? z.spawnOffsetX : 0),
+        y: z.y + (typeof z.spawnOffsetY === 'number' ? z.spawnOffsetY : 0)
+      };
     }
 
     create() {
       this.input.mouse.disableContextMenu();
+      const totalPtrs = (this.input.manager && this.input.manager.pointersTotal) || 0;
+      if (totalPtrs < 3) {
+        this.input.addPointer(3 - totalPtrs);
+      }
 
       // สถานะฝั่งหน้าจอ (แยกจาก state ตรรกะเกมล้วน)
       this.selectedUnitIds = new Set();
-      this.commandMode = 'select'; // 'select' | 'move' | 'attackMove'
+      this.commandMode = 'select'; // 'select' | 'move' | 'attackMove' | 'pan'
       this.armedAttackMove = false;
+      this.pendingTapOrder = null;
       this.isPaused = false;
       this.spectatorMode = false;
       this.matchEnded = false;
       this.accumulator = 0;
       this.simTime = 0;
+      this.hostLastClockMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      this.hostBgTimer = null;
       this.lastLeftClickTime = 0;
       this.lastLeftClickUnitId = null;
 
-      // สถานะการลากกรอบเลือก / ลากกล้อง (เมาส์กลาง, คลิกขวาค้าง, Space+ซ้าย, โหมดลากจอ) / ลาก Minimap
+      // สถานะการลากกรอบเลือก / ลากกล้อง / 2 นิ้วแพน-ซูมมือถือ (Phase 2) / ลาก Minimap
       this.isDraggingBox = false;
       this.dragStartScreen = { x: 0, y: 0 };
       this.dragCurScreen = { x: 0, y: 0 };
       this.isPanningCamera = false;
       this.panLastScreen = { x: 0, y: 0 };
+      this.isPinching = false;
+      this.pinchLastDist = 0;
+      this.pinchLastMid = { x: 0, y: 0 };
       this.isRightMouseDown = false;
       this.rightDownScreen = { x: 0, y: 0 };
       this.rightDidPan = false;
@@ -129,7 +191,7 @@
       // ลงทะเบียนแอนิเมชันยืนหายใจ เดินก้าวขา และง้าง-พุ่งตี สำหรับตัวละครทั้ง 8 ตัว
       this.registerUnitAnimations();
 
-      // สร้างสถานะเกมเริ่มต้น
+      // สร้างสถานะเกมเริ่มต้น (รองรับออฟไลน์และออนไลน์)
       this.resetMatchState(this.matchSeed);
 
       // วาดพื้นสนาม Isometric ถนน ทางม้าลาย และลานคอนกรีต
@@ -151,26 +213,122 @@
       this.createShopModal();
       this.createResultOverlay();
 
-      // ติดตั้งคีย์บอร์ดและเมาส์
+      // ติดตั้งคีย์บอร์ด เมาส์ และ 2 นิ้วสัมผัสสำหรับมือถือ
       this.setupInputs();
 
-      // ซิงก์ตัวละครเริ่มต้นและโฟกัสกล้องไปที่โรงเรียนผู้เล่น (Slot 0)
+      // เชื่อมเหตุการณ์ออนไลน์เมื่อเล่นโหมดออนไลน์ (Phase 5)
+      if (this.isOnline && this.net) {
+        this.bindOnlineCallbacks();
+        if (this.isHost) {
+          // นาฬิกาเบื้องหลัง 250ms สำหรับ Host เพื่อไม่ให้เกมค้างเมื่อแท็บถูกพักหรือเฟรมเรตตก
+          this.hostBgTimer = root.setInterval(function () {
+            if (!this.isOnline || !this.isHost || !this.net || this.matchEnded) return;
+            this.stepHostFromMonotonicClock();
+          }.bind(this), 250);
+        }
+      }
+
+      this.events.once('shutdown', function () {
+        if (this.hostBgTimer) {
+          root.clearInterval(this.hostBgTimer);
+          this.hostBgTimer = null;
+        }
+      }.bind(this));
+      this.events.once('destroy', function () {
+        if (this.hostBgTimer) {
+          root.clearInterval(this.hostBgTimer);
+          this.hostBgTimer = null;
+        }
+      }.bind(this));
+
+      // ซิงก์ตัวละครเริ่มต้นและโฟกัสกล้องไปที่โรงเรียนผู้เล่น
       this.syncVisuals(0);
-      this.centerCameraOnWorld(285, 1315);
+      const baseCam = this.getHumanBaseCameraTarget();
+      this.centerCameraOnWorld(baseCam.x, baseCam.y);
       this.selectLeader(false);
 
       // เปิดตัวช่วยตรวจสอบให้เบราว์เซอร์และสคริปต์ QA เข้าถึงได้สะดวก
       root.__schoolClashScene = this;
     }
 
+    // เดินตรรกะฝั่ง Host ด้วยนาฬิกา monotonic แยกจาก deltaMs ของการวาดเฟรม
+    stepHostFromMonotonicClock() {
+      const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      const elapsedSec = Math.min(0.5, Math.max(0, (nowMs - this.hostLastClockMs) / 1000));
+      if (elapsedSec <= 0) return;
+      this.hostLastClockMs = nowMs;
+      const nextSt = this.net.hostTick(elapsedSec);
+      if (nextSt) this.state = nextSt;
+      if (!this.state.players[this.humanSlot].alive && !this.spectatorMode) {
+        this.spectatorMode = true;
+        this.showToast('💥 ฐานของคุณแตกแล้ว — เข้าสู่โหมดผู้ชม (ระบบยังซิงก์ให้เพื่อนต่อจนจบ)');
+      }
+    }
+
+    // ผูก Callback เครือข่ายออนไลน์ (รอ ACK เฟรมจบและ event ครบก่อนเปลี่ยนฉาก ResultScene)
+    bindOnlineCallbacks() {
+      this.net.setCallbacks({
+        onEvents: function (evs) {
+          this.handleLogicEvents(evs);
+        }.bind(this),
+        onState: function (latestState) {
+          if (!this.isHost && latestState) {
+            this.state = latestState;
+          }
+        }.bind(this),
+        onMatchFinished: function (winnerSlot, finalState) {
+          if (finalState) this.state = finalState;
+          if (!this.matchEnded) {
+            this.matchEnded = true;
+            this.openResultScene(winnerSlot);
+          }
+        }.bind(this),
+        onHostDisconnected: function (msg) {
+          if (this.matchEnded) return;
+          this.matchEnded = true;
+          this.showToast('⚠️ ' + (msg || 'เจ้าของห้องออกจากเกม'));
+          this.time.delayedCall(1800, function () {
+            if (this.net) this.net.leaveRoom();
+            this.scene.start('MenuScene', { playerName: this.playerName, botLevel: this.botLevel });
+          }.bind(this));
+        }.bind(this),
+        onConnectionChanged: function (connected) {
+          if (!connected && !this.matchEnded) {
+            this.showToast('⚠️ การเชื่อมต่อขัดข้อง — กำลังเชื่อมต่อใหม่...');
+          }
+        }.bind(this)
+      });
+    }
+
     // รีเซ็ตสถานะเกมเริ่มต้นใหม่ (ใช้ทั้งตอนเริ่มเกมและปุ่มเล่นอีกครั้ง)
     resetMatchState(seed) {
       this.matchSeed = typeof seed === 'number' ? seed : ((this.matchSeed + 137) >>> 0);
-      this.state = LOGIC.createInitialState({
-        mapData: this.mapData,
-        config: CONFIG,
-        seed: this.matchSeed
-      });
+      if (this.isOnline && this.net) {
+        const info = this.net.getSessionInfo();
+        this.state = this.initialOnlineState || info.hostState || LOGIC.createInitialState({
+          mapData: this.mapData,
+          config: CONFIG,
+          seed: this.matchSeed
+        });
+      } else {
+        const players = CONFIG.SCHOOL_ORDER.map(function (schoolId, slot) {
+          const schoolCfg = CONFIG.SCHOOLS[schoolId];
+          const isHuman = slot === this.humanSlot;
+          return {
+            slot: slot,
+            name: isHuman ? this.playerName : ('บอท ' + schoolCfg.shortName),
+            school: schoolId,
+            isBot: !isHuman,
+            botLevel: this.botLevel
+          };
+        }.bind(this));
+        this.state = LOGIC.createInitialState({
+          mapData: this.mapData,
+          config: CONFIG,
+          seed: this.matchSeed,
+          players: players
+        });
+      }
       this.selectedUnitIds.clear();
       this.commandMode = 'select';
       this.armedAttackMove = false;
@@ -637,29 +795,45 @@
       });
       ui.add([this.timerText, this.cashText, this.popText]);
 
-      // ป้ายสถานะ 4 โรงเรียนบนแถบบน
+      // ป้ายสถานะ 4 โรงเรียนบนแถบบน (จัดระยะให้พอดีกับปุ่มเสียง พักเกม และกลับเมนู)
       this.schoolPills = [];
       for (let slot = 0; slot < 4; slot++) {
-        const px = 365 + slot * 190;
+        const px = 324 + slot * 180;
         const schoolCfg = CONFIG.SCHOOLS[CONFIG.SCHOOL_ORDER[slot]];
-        const pillBg = this.add.rectangle(px + 90, 24, 180, 32, 0x1e293b, 0.95)
-          .setStrokeStyle(2, schoolCfg.colorHex, 0.9);
-        const pillTxt = this.add.text(px + 90, 24, schoolCfg.emoji + ' โซน 1 · HP 500', {
-          fontFamily: FONT_FAMILY, fontSize: '13px', fontStyle: '600', color: '#f8fafc'
+        const pillBg = this.add.rectangle(px + 86, 24, 172, 32, 0x1e293b, 0.95)
+          .setStrokeStyle(2, slot === this.humanSlot ? 0xfacc15 : schoolCfg.colorHex, 0.95);
+        const pillTxt = this.add.text(px + 86, 24, schoolCfg.emoji + ' โซน 1 · HP 500', {
+          fontFamily: FONT_FAMILY, fontSize: '12px', fontStyle: '600', color: '#f8fafc'
         }).setOrigin(0.5);
         ui.add([pillBg, pillTxt]);
         this.schoolPills.push({ bg: pillBg, txt: pillTxt, schoolCfg: schoolCfg });
       }
 
-      // ป้ายซูม + ปุ่มพักเกม
-      this.zoomText = this.add.text(1148, 14, '100%', {
-        fontFamily: FONT_FAMILY, fontSize: '14px', fontStyle: '600', color: '#94a3b8'
+      // ป้ายซูม + ปุ่มเสียง (WebAudio SFX) + ปุ่มพักเกม + ปุ่มกลับเมนูหลัก
+      this.zoomText = this.add.text(1054, 14, '100%', {
+        fontFamily: FONT_FAMILY, fontSize: '13px', fontStyle: '600', color: '#94a3b8'
       });
-      const pauseBtn = this.makeHudButton(1232, 24, 72, 32, '⏸ พัก', 0x334155, function () {
+      const soundBtn = this.makeHudButton(1122, 24, 40, 32, (root.SchoolClashSFX && root.SchoolClashSFX.isMuted()) ? '🔇' : '🔊', 0x334155, function () {
+        if (root.SchoolClashSFX) {
+          root.SchoolClashSFX.unlock();
+          root.SchoolClashSFX.toggleMute();
+          this.soundBtnLabel.setText(root.SchoolClashSFX.isMuted() ? '🔇' : '🔊');
+        }
+      }.bind(this));
+      this.soundBtnLabel = soundBtn.label;
+
+      const pauseBtn = this.makeHudButton(1180, 24, 64, 32, this.isOnline ? '🌐 สด' : '⏸ พัก', 0x334155, function () {
         this.togglePause();
       }.bind(this));
       this.pauseBtnLabel = pauseBtn.label;
-      ui.add([this.zoomText, pauseBtn.container]);
+
+      const menuBtn = this.makeHudButton(1244, 24, 52, 32, '🏠', 0x475569, function () {
+        if (this.isOnline && this.net) {
+          this.net.leaveRoom();
+        }
+        this.scene.start('MenuScene', { playerName: this.playerName, botLevel: this.botLevel });
+      }.bind(this));
+      ui.add([this.zoomText, soundBtn.container, pauseBtn.container, menuBtn.container]);
 
       // ข้อความ Toast แจ้งเตือนตรงกลางด้านบน
       this.toastContainer = this.add.container(CONFIG.GAME_WIDTH / 2, 72);
@@ -744,7 +918,10 @@
           fontFamily: FONT_FAMILY, fontSize: '11px', fontStyle: '700', color: '#94a3b8'
         });
 
-        const iconImg = this.add.image(0, -15, item.iconKey);
+        const resolvedIconKey = itemId === 'recruit'
+          ? CONFIG.SCHOOLS[this.selectedSchool].studentAsset
+          : item.iconKey;
+        const iconImg = this.add.image(0, -15, resolvedIconKey);
         const maxIcon = 36;
         const iconScale = Math.min(maxIcon / Math.max(1, iconImg.width), maxIcon / Math.max(1, iconImg.height));
         iconImg.setScale(iconScale);
@@ -816,6 +993,10 @@
       bg.on('pointerout', function () { bg.setAlpha(0.92); });
       bg.on('pointerdown', function (pointer) {
         if (pointer.rightButtonDown()) return;
+        if (root.SchoolClashSFX) {
+          root.SchoolClashSFX.unlock();
+          root.SchoolClashSFX.play('click');
+        }
         onClick();
       });
 
@@ -955,7 +1136,10 @@
 
         // ไอคอน PNG ของอาวุธหรือเกราะ
         const iconBg = this.add.circle(0, -52, 38, 0x0f172a, 0.9).setStrokeStyle(1.5, 0x334155);
-        const icon = this.add.image(0, -52, item.iconKey);
+        const iconKey = itemId === 'recruit'
+          ? CONFIG.SCHOOLS[this.selectedSchool].studentAsset
+          : item.iconKey;
+        const icon = this.add.image(0, -52, iconKey);
         const sc = Math.min(58 / Math.max(1, icon.width), 58 / Math.max(1, icon.height));
         icon.setScale(sc);
 
@@ -1081,30 +1265,52 @@
       this.uiLayer.add(this.resultContainer);
     }
 
-    // แสดงหน้าสรุปผลชนะหรือแพ้
+    // ไปหน้าสรุปผลการแข่งขันเต็มรูปแบบ (ResultScene)
+    openResultScene(winnerSlot) {
+      const rankings = LOGIC.getRankings(this.state, this.mapData);
+      const resolvedWinner = typeof winnerSlot === 'number' ? winnerSlot : LOGIC.checkWinner(this.state, this.mapData);
+      if (this.scene.get('ResultScene')) {
+        if (this.isOnline && this.net) {
+          this.net.leaveRoom();
+        }
+        this.scene.start('ResultScene', {
+          mode: this.mode,
+          rankings: rankings,
+          winnerSlot: resolvedWinner,
+          humanSlot: this.humanSlot,
+          playerName: this.playerName,
+          schoolId: this.selectedSchool,
+          botLevel: this.botLevel,
+          mapId: this.mapId,
+          mapName: this.mapData.name,
+          elapsedSec: this.state.elapsed || (CONFIG.MATCH_DURATION - this.state.timeLeft)
+        });
+        return;
+      }
+      this.showResultScreen('matchEnd');
+    }
+
+    // แสดงหน้าสรุปผลชนะหรือแพ้ (หรือโหมดผู้ชมเมื่อฐานผู้เล่นแตกกลางเกม)
     showResultScreen(reason) {
       const rankings = LOGIC.getRankings(this.state, this.mapData);
       const winnerSlot = LOGIC.checkWinner(this.state, this.mapData);
       const humanAlive = this.state.players[this.humanSlot].alive;
+      const mySchoolCfg = CONFIG.SCHOOLS[this.selectedSchool];
 
       if (reason === 'eliminated' && winnerSlot === null) {
         this.resultTitleText.setText('💥 ฐานโรงเรียนแตก!').setColor('#f87171');
-        this.resultSubText.setText('โรงเรียนสายฟ้าถูกกำจัด — สามารถดูบอทแข่งต่อหรือเริ่มเกมใหม่ได้');
-        this.spectateBtnContainer.setVisible(true);
-        this.replayBtnContainer.setX(110);
-      } else {
-        const isWin = winnerSlot === this.humanSlot;
-        const winPlayer = this.state.players[winnerSlot];
-        const winSchool = CONFIG.SCHOOLS[winPlayer.school];
-        this.resultTitleText
-          .setText(isWin ? '🏆 ชัยชนะ! ครองย่านโรงเรียนสำเร็จ!' : '🏁 จบการแข่งขัน!')
-          .setColor(isWin ? '#facc15' : '#38bdf8');
         this.resultSubText.setText(
-          'ผู้ชนะ: ' + winSchool.emoji + ' ' + winSchool.name + ' (' + winPlayer.name + ')' +
-          (!humanAlive ? ' · โรงเรียนของคุณถูกกำจัดแล้ว' : '')
+          this.isOnline
+            ? mySchoolCfg.name + ' ถูกกำจัด — สามารถดูเพื่อนแข่งต่อจนจบเกม (ระบบยังซิงก์ต่อเนื่อง)'
+            : mySchoolCfg.name + ' ถูกกำจัด — สามารถดูบอทแข่งต่อหรือเริ่มเกมใหม่ได้'
         );
-        this.spectateBtnContainer.setVisible(false);
-        this.replayBtnContainer.setX(0);
+        this.spectateBtnContainer.setVisible(true);
+        this.replayBtnContainer.setVisible(!this.isOnline);
+        this.replayBtnContainer.setX(110);
+        this.spectateBtnContainer.setX(this.isOnline ? 0 : -110);
+      } else {
+        this.openResultScene(winnerSlot);
+        return;
       }
 
       for (let i = 0; i < 4; i++) {
@@ -1127,7 +1333,8 @@
     restartGame() {
       this.resetMatchState(this.matchSeed + 1);
       this.syncVisuals(0);
-      this.centerCameraOnWorld(285, 1315);
+      const baseCam = this.getHumanBaseCameraTarget();
+      this.centerCameraOnWorld(baseCam.x, baseCam.y);
       this.selectLeader(false);
       this.showToast('เริ่มแมตช์ใหม่แล้ว! ลุยเลย!');
     }
@@ -1163,6 +1370,7 @@
 
       // คีย์ลัดคำสั่งเกม (WASD/ลูกศร เลื่อนจอ, E/Ctrl+A เลือกทั้งหมด, B ร้านอาวุธ, G ร้านเกราะ, Esc ปิดร้าน, H, Q, F, 1-6, P)
       this.input.keyboard.on('keydown', function (ev) {
+        if (root.SchoolClashSFX) root.SchoolClashSFX.unlock();
         if (this.resultContainer.visible) return;
         const code = ev.code;
         if (code === 'Escape') {
@@ -1215,9 +1423,26 @@
         this.setCameraZoom(this.mainCam.zoom + step);
       }.bind(this));
 
-      // กดเมาส์ลง
+      // กดเมาส์หรือแตะหน้าจอ (รองรับ 2 นิ้วแพน/ซูมบนมือถือ Phase 2)
       this.input.on('pointerdown', function (pointer) {
+        if (root.SchoolClashSFX) root.SchoolClashSFX.unlock();
         if (this.resultContainer.visible || this.shopModalContainer.visible) return;
+
+        // ตรวจ 2 นิ้วสัมผัสพร้อมกัน -> เข้าโหมด Pinch-to-Zoom + 2-Finger Pan และยกเลิกคำสั่งแตะค้างทันที
+        const p1 = this.input.pointer1;
+        const p2 = this.input.pointer2;
+        if (p1 && p2 && p1.isDown && p2.isDown) {
+          this.isDraggingBox = false;
+          this.dragBoxGfx.clear();
+          this.isPanningCamera = false;
+          this.isRightMouseDown = false;
+          this.pendingTapOrder = null;
+          this.isPinching = true;
+          this.pinchLastDist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+          this.pinchLastMid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+          return;
+        }
+
         const sx = pointer.x;
         const sy = pointer.y;
 
@@ -1250,15 +1475,23 @@
           return;
         }
 
-        // 5. คลิกซ้ายในสนาม
+        // 5. คลิกซ้ายหรือแตะนิ้วเดียวในสนาม (ถ้าเป็นการแตะนิ้วในโหมดเดิน/บุก ให้รอ pointerup เผื่อมีนิ้วที่สองเข้ามา pinch)
         if (this.armedAttackMove) {
           this.armedAttackMove = false;
-          this.issueFieldOrderAtScreen(sx, sy, 'attackMove');
+          if (pointer.wasTouch) {
+            this.pendingTapOrder = { mode: 'attackMove', x: sx, y: sy };
+          } else {
+            this.issueFieldOrderAtScreen(sx, sy, 'attackMove', false);
+          }
           return;
         }
 
         if (this.commandMode === 'move' || this.commandMode === 'attackMove') {
-          this.issueFieldOrderAtScreen(sx, sy, this.commandMode);
+          if (pointer.wasTouch) {
+            this.pendingTapOrder = { mode: this.commandMode, x: sx, y: sy };
+          } else {
+            this.issueFieldOrderAtScreen(sx, sy, this.commandMode, false);
+          }
           return;
         }
 
@@ -1268,8 +1501,32 @@
         this.dragCurScreen = { x: sx, y: sy };
       }.bind(this));
 
-      // เลื่อนเมาส์
+      // เลื่อนเมาส์หรือลากนิ้ว
       this.input.on('pointermove', function (pointer) {
+        if (this.isPinching) {
+          const p1 = this.input.pointer1;
+          const p2 = this.input.pointer2;
+          if (p1 && p2 && p1.isDown && p2.isDown) {
+            const dist = Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+            const mid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+            if (this.pinchLastDist > 0) {
+              const ratio = dist / this.pinchLastDist;
+              if (Math.abs(ratio - 1) > 0.004) {
+                this.setCameraZoom(this.mainCam.zoom * ratio);
+              }
+            }
+            const dx = (mid.x - this.pinchLastMid.x) / this.mainCam.zoom;
+            const dy = (mid.y - this.pinchLastMid.y) / this.mainCam.zoom;
+            this.mainCam.scrollX -= dx;
+            this.mainCam.scrollY -= dy;
+            this.clampCameraScroll();
+            this.pinchLastDist = dist;
+            this.pinchLastMid = mid;
+          } else {
+            this.isPinching = false;
+          }
+          return;
+        }
         if (this.isDraggingMinimap) {
           if (pointer.isDown) {
             this.moveCameraFromMinimap(pointer.x, pointer.y);
@@ -1309,8 +1566,24 @@
         }
       }.bind(this));
 
-      // ปล่อยเมาส์
+      // ปล่อยเมาส์หรือปล่อยนิ้ว
       this.input.on('pointerup', function (pointer) {
+        if (this.isPinching) {
+          const p1 = this.input.pointer1;
+          const p2 = this.input.pointer2;
+          if (!p1 || !p2 || !p1.isDown || !p2.isDown) {
+            this.isPinching = false;
+          }
+          return;
+        }
+        if (this.pendingTapOrder) {
+          const ord = this.pendingTapOrder;
+          this.pendingTapOrder = null;
+          if (Math.hypot(pointer.x - ord.x, pointer.y - ord.y) <= 24) {
+            this.issueFieldOrderAtScreen(pointer.x, pointer.y, ord.mode, true);
+          }
+          return;
+        }
         if (this.isDraggingMinimap) {
           this.isDraggingMinimap = false;
           return;
@@ -1325,7 +1598,7 @@
           this.rightDidPan = false;
           if (!didPan) {
             const forceAttackMove = this.keys.SHIFT.isDown;
-            this.issueFieldOrderAtScreen(pointer.x, pointer.y, forceAttackMove ? 'attackMove' : 'move');
+            this.issueFieldOrderAtScreen(pointer.x, pointer.y, forceAttackMove ? 'attackMove' : 'move', pointer.wasTouch);
           }
           return;
         }
@@ -1336,13 +1609,14 @@
             pointer.x - this.dragStartScreen.x,
             pointer.y - this.dragStartScreen.y
           );
-          if (distDrag > 10) {
+          const dragThreshold = pointer.wasTouch ? 18 : 10;
+          if (distDrag > dragThreshold) {
             this.selectUnitsInScreenBox(
               this.dragStartScreen.x, this.dragStartScreen.y,
               pointer.x, pointer.y
             );
           } else {
-            this.selectSingleUnitAtScreen(pointer.x, pointer.y);
+            this.selectSingleUnitAtScreen(pointer.x, pointer.y, pointer.wasTouch);
           }
         }
       }.bind(this));
@@ -1400,10 +1674,10 @@
       this.refreshSelectionText();
     }
 
-    // คลิกซ้ายเลือกยูนิต 1 ตัว หรือดับเบิลคลิกเลือกทั้งหมดในหน้าจอ
-    selectSingleUnitAtScreen(sx, sy) {
+    // คลิกซ้ายหรือแตะเลือกยูนิต 1 ตัว หรือดับเบิลคลิกเลือกทั้งหมดในหน้าจอ (รัศมีใหญ่ขึ้นเมื่อแตะนิ้วบนมือถือ)
+    selectSingleUnitAtScreen(sx, sy, isTouch) {
       const isoClick = this.mainCam.getWorldPoint(sx, sy);
-      const clicked = this.findUnitNearIso(isoClick.x, isoClick.y, this.humanSlot);
+      const clicked = this.findUnitNearIso(isoClick.x, isoClick.y, this.humanSlot, isTouch);
       const now = this.time.now;
 
       if (clicked) {
@@ -1432,9 +1706,9 @@
       this.refreshSelectionText();
     }
 
-    findUnitNearIso(isoX, isoY, ownerFilter) {
+    findUnitNearIso(isoX, isoY, ownerFilter, isTouch) {
       let best = null;
-      let bestD = 42;
+      let bestD = isTouch ? 58 : 42;
       for (let i = 0; i < this.state.units.length; i++) {
         const u = this.state.units[i];
         if (ownerFilter === 'enemy') {
@@ -1453,7 +1727,7 @@
     }
 
     // สั่งเดิน/บุกตี/ตีศัตรู/ตีฐาน ณ พิกัดหน้าจอ (Review Focus 5)
-    issueFieldOrderAtScreen(sx, sy, defaultMoveType) {
+    issueFieldOrderAtScreen(sx, sy, defaultMoveType, isTouch) {
       if (this.selectedUnitIds.size === 0) {
         this.selectAllUnits();
       }
@@ -1464,7 +1738,7 @@
       const worldPt = MAPS_API.isoToWorld(isoClick.x, isoClick.y, CONFIG);
 
       // ตรวจว่าคลิกบนยูนิตศัตรูหรือไม่
-      const enemyTarget = this.findUnitNearIso(isoClick.x, isoClick.y, 'enemy');
+      const enemyTarget = this.findUnitNearIso(isoClick.x, isoClick.y, 'enemy', isTouch);
       if (enemyTarget) {
         this.issueCommand({
           type: 'attackUnit',
@@ -1547,6 +1821,10 @@
     }
 
     togglePause() {
+      if (this.isOnline) {
+        this.showToast('โหมดออนไลน์ไม่สามารถหยุดเวลาของห้องได้');
+        return;
+      }
       this.isPaused = !this.isPaused;
       this.pauseBtnLabel.setText(this.isPaused ? '▶ เล่นต่อ' : '⏸ พัก');
       this.showToast(this.isPaused ? 'พักเกมชั่วคราว (กด P เพื่อเล่นต่อ)' : 'กลับเข้าสู่เกมแล้ว');
@@ -1563,8 +1841,14 @@
       });
     }
 
-    // ส่งคำสั่งเข้า GameLogic.applyCommand และเล่นเอฟเฟกต์จาก events ทันที
+    // ส่งคำสั่งเข้า GameLogic.applyCommand (ออฟไลน์) หรือส่งผ่าน Net Engine (ออนไลน์)
     issueCommand(cmd) {
+      if (this.isOnline && this.net) {
+        Promise.resolve(this.net.sendCommand(cmd)).catch(function () {
+          this.showToast('⚠️ ส่งคำสั่งออนไลน์ไม่สำเร็จ — กำลังซิงก์ใหม่');
+        }.bind(this));
+        return;
+      }
       this.state = LOGIC.applyCommand(this.state, cmd, this.mapData, CONFIG);
       this.handleLogicEvents(this.state.events);
       this.syncVisuals(0);
@@ -1755,12 +2039,15 @@
       });
     }
 
-    // แปลงอีเวนต์จาก GameLogic เป็นแอนิเมชันต่อย/เหวี่ยงอาวุธ รอยฟาด กระเด็น-กระพริบ คลื่นสกิล และข้อความแจ้งเตือน
+    // แปลงอีเวนต์จาก GameLogic เป็นแอนิเมชันต่อย/เหวี่ยงอาวุธ รอยฟาด เสียง WebAudio คลื่นสกิล และข้อความแจ้งเตือน
     handleLogicEvents(events) {
       if (!Array.isArray(events) || events.length === 0) return;
 
       for (let i = 0; i < events.length; i++) {
         const ev = events[i];
+        if (root.SchoolClashSFX) {
+          root.SchoolClashSFX.playForEvent(ev, this.humanSlot);
+        }
 
         if (ev.type === 'hit' || ev.type === 'baseHit') {
           const attackerVis = this.unitVisuals.get(ev.attackerId);
@@ -1903,30 +2190,43 @@
         }
       }
 
-      // รันตรรกะเกมและบอทด้วยจังหวะคงที่ FIXED_DT (0.05 วิ)
-      if (!this.isPaused && !this.matchEnded) {
-        this.accumulator += dtSec;
-        const maxSteps = 4;
-        let steps = 0;
-        while (this.accumulator >= CONFIG.FIXED_DT && steps < maxSteps) {
-          this.accumulator -= CONFIG.FIXED_DT;
-          steps++;
+      // รันตรรกะเกม (รองรับทั้งโหมดออฟไลน์, โหมด Host ออนไลน์ 20Hz/6Hz ด้วยนาฬิกา monotonic, และ Client Interpolate 60fps)
+      if (!this.matchEnded) {
+        if (this.isOnline && this.net) {
+          if (this.isHost) {
+            this.stepHostFromMonotonicClock();
+          } else {
+            const interp = this.net.getInterpolatedState(200);
+            if (interp) this.state = interp;
+            if (!this.state.players[this.humanSlot].alive && !this.spectatorMode) {
+              this.spectatorMode = true;
+              this.showToast('💥 ฐานของคุณแตกแล้ว — เข้าสู่โหมดผู้ชม');
+            }
+          }
+        } else if (!this.isPaused) {
+          this.accumulator += dtSec;
+          const maxSteps = 4;
+          let steps = 0;
+          while (this.accumulator >= CONFIG.FIXED_DT && steps < maxSteps) {
+            this.accumulator -= CONFIG.FIXED_DT;
+            steps++;
 
-          this.state = BOT.tickBots(this.state, CONFIG.FIXED_DT, this.mapData, CONFIG);
-          this.handleLogicEvents(this.state.events);
+            this.state = BOT.tickBots(this.state, CONFIG.FIXED_DT, this.mapData, CONFIG);
+            this.handleLogicEvents(this.state.events);
 
-          this.state = LOGIC.step(this.state, CONFIG.FIXED_DT, this.mapData, CONFIG);
-          this.handleLogicEvents(this.state.events);
+            this.state = LOGIC.step(this.state, CONFIG.FIXED_DT, this.mapData, CONFIG);
+            this.handleLogicEvents(this.state.events);
 
-          // ตรวจเงื่อนไขแพ้ของผู้เล่นก่อนจบเกม หรือจบเกมจริง
-          const winner = LOGIC.checkWinner(this.state, this.mapData);
-          if (winner !== null) {
-            this.matchEnded = true;
-            this.showResultScreen('matchEnd');
-            break;
-          } else if (!this.state.players[this.humanSlot].alive && !this.spectatorMode && !this.resultContainer.visible) {
-            this.showResultScreen('eliminated');
-            break;
+            // ตรวจเงื่อนไขแพ้ของผู้เล่นก่อนจบเกม หรือจบเกมจริง
+            const winner = LOGIC.checkWinner(this.state, this.mapData);
+            if (winner !== null) {
+              this.matchEnded = true;
+              this.openResultScene(winner);
+              break;
+            } else if (!this.state.players[this.humanSlot].alive && !this.spectatorMode && !this.resultContainer.visible) {
+              this.showResultScreen('eliminated');
+              break;
+            }
           }
         }
       }

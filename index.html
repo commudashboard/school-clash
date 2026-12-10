@@ -2,8 +2,14 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>ศึกโรงเรียน (School Clash) — Isometric RTS</title>
+  <!-- PWA Manifest สำหรับเพิ่มลงหน้าจอโฮมแนวนอน (Phase 6) -->
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./assets/icons/pwa_192.png" />
   <!-- ไอคอนแท็บแบบ SVG ฝังในหน้าเพื่อไม่ให้เกิดคำขอ favicon 404 -->
   <link
     rel="icon"
@@ -22,18 +28,55 @@
 <body>
   <div id="game-container" aria-label="สนามเกม ศึกโรงเรียน Isometric RTS"></div>
 
+  <!-- เลเยอร์กรอกชื่อเล่น / รหัสห้อง (รองรับคีย์บอร์ดไทยและมือถือ) -->
+  <div id="dom-overlay" aria-live="polite">
+    <div id="sc-name-dock" class="sc-input-dock">
+      <label for="sc-name-input">ชื่อผู้เล่น:</label>
+      <input id="sc-name-input" class="sc-text-input" type="text" maxlength="16" placeholder="หัวโจกหน้าใหม่" />
+      <button id="sc-name-ok" type="button" style="padding:7px 14px;border-radius:8px;border:none;background:#16a34a;color:#fff;font-family:Kanit,sans-serif;font-weight:700;cursor:pointer;">บันทึก</button>
+    </div>
+    <div id="sc-code-dock" class="sc-input-dock">
+      <label for="sc-code-input">รหัสห้อง 4 หลัก:</label>
+      <input id="sc-code-input" class="sc-text-input code-input" type="text" inputmode="numeric" maxlength="4" placeholder="0429" />
+      <button id="sc-code-ok" type="button" style="padding:7px 14px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-family:Kanit,sans-serif;font-weight:700;cursor:pointer;">เข้าห้อง</button>
+    </div>
+  </div>
+
+  <!-- หน้าแจ้งเตือนหมุนจอมือถือเป็นแนวนอน (Phase 2) -->
+  <div id="rotate-overlay" role="dialog" aria-label="แนะนำหมุนจอเป็นแนวนอน">
+    <div class="rotate-icon">📱</div>
+    <h2>กรุณาหมุนจอเป็นแนวนอน</h2>
+    <p>เกม ศึกโรงเรียน (School Clash) ออกแบบมาเพื่อการคุมทัพแนวนอน จะเห็นแผนที่ ปุ่มร้านค้า และ Minimap ชัดเจนที่สุดครับ</p>
+    <button id="rotate-dismiss-btn" type="button">เล่นต่อแนวตั้ง</button>
+  </div>
+
   <!-- โหลด Phaser 3.80.1 จาก CDN ตามข้อกำหนด (ไม่ใช้ build/npm) -->
   <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
 
-  <!-- โหลดชั้นข้อมูลและตรรกะเกมล้วนก่อนชั้นฉาก Phaser -->
+  <!-- โหลด Firebase Spark SDK v10 Compat (ใช้เฉพาะเมื่อเปิดโหมดออนไลน์ หากไม่มีเน็ตจะข้ามอย่างปลอดภัย) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-database-compat.js"></script>
+
+  <!-- ชั้นข้อมูล ตรรกะเกมล้วน เสียงสังเคราะห์ และระบบออนไลน์ -->
   <script src="./js/config.js"></script>
   <script src="./js/maps.js"></script>
   <script src="./js/logic.js"></script>
   <script src="./js/bot.js"></script>
+  <script src="./js/sfx.js"></script>
+  <script src="./js/firebase-config.js"></script>
+  <script src="./js/net.js"></script>
+
+  <!-- ฉาก Phaser 3 ครบทั้ง 6 ฉาก (Phase 1–6) -->
+  <script src="./js/scenes/BootScene.js"></script>
+  <script src="./js/scenes/MenuScene.js"></script>
+  <script src="./js/scenes/SelectScene.js"></script>
+  <script src="./js/scenes/LobbyScene.js"></script>
   <script src="./js/scenes/GameScene.js"></script>
+  <script src="./js/scenes/ResultScene.js"></script>
 
   <script>
-    // เริ่มต้นตัวเกม Phaser 3 แนวนอนมาตรฐาน 1280x720
+    // เริ่มต้นตัวเกม Phaser 3 แนวนอนมาตรฐาน 1280x720 พร้อมรองรับ Multi-Touch มือถือและ PWA
     (function () {
       'use strict';
       const CONFIG = window.SchoolClashConfig;
@@ -42,21 +85,46 @@
         parent: 'game-container',
         width: CONFIG.GAME_WIDTH,
         height: CONFIG.GAME_HEIGHT,
-        backgroundColor: '#1e293b',
+        backgroundColor: '#0f172a',
         antialias: true,
         roundPixels: false,
+        input: {
+          activePointers: 3
+        },
         scale: {
           mode: Phaser.Scale.FIT,
           autoCenter: Phaser.Scale.CENTER_BOTH
         },
-        scene: [window.SchoolClashGameScene]
+        scene: [
+          window.SchoolClashBootScene,
+          window.SchoolClashMenuScene,
+          window.SchoolClashSelectScene,
+          window.SchoolClashLobbyScene,
+          window.SchoolClashGameScene,
+          window.SchoolClashResultScene
+        ]
       });
 
-      // ปิดเมนูคลิกขวาของเบราว์เซอร์บนพื้นที่เกม เพื่อให้คลิกขวาสั่งเดิน/โจมตีได้ลื่น
+      // ปิดเมนูคลิกขวาของเบราว์เซอร์บนพื้นที่เกม เพื่อให้คลิกขวาสั่งเดิน/โจมตี/ลากกล้องได้ลื่น
       const container = document.getElementById('game-container');
       if (container) {
         container.addEventListener('contextmenu', function (ev) {
           ev.preventDefault();
+        });
+      }
+
+      // ปุ่มปิดหน้าแจ้งเตือนหมุนจอแนวตั้งเผื่อผู้ใช้ต้องการเล่นต่อ
+      const dismissBtn = document.getElementById('rotate-dismiss-btn');
+      if (dismissBtn) {
+        dismissBtn.addEventListener('click', function () {
+          document.body.classList.add('allow-portrait');
+        });
+      }
+
+      // ลงทะเบียน PWA Service Worker เมื่อรันผ่าน HTTP/HTTPS (GitHub Pages / Local Server)
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('./sw.js').catch(function () {});
         });
       }
 

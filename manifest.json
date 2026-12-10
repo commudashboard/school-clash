@@ -1,0 +1,26 @@
+{
+  "name": "ศึกโรงเรียน (School Clash) — Isometric RTS",
+  "short_name": "ศึกโรงเรียน",
+  "description": "เกมกลยุทธ์ Isometric RTS 4 โรงเรียน เล่นออฟไลน์กับบอทหรือออนไลน์กับเพื่อนได้ฟรี",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "./assets/icons/pwa_192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icons/pwa_512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
