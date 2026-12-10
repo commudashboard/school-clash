@@ -51,11 +51,11 @@
         this.load.image(buildings[i], './assets/buildings/' + buildings[i] + '.png');
       }
 
-      // ตัวละครนักเรียน 4 สี + หัวโจก 4 ตัว + อาวุธ 2 ชิ้น (10 ไฟล์ภาพเดี่ยวสำหรับไอคอน/อ้างอิง)
+      // ตัวละครนักเรียน 4 สี + หัวโจก 4 ตัว + อาวุธ 4 ชิ้น (12 ไฟล์ภาพเดี่ยวสำหรับไอคอน/อาวุธ)
       const sprites = [
         'student_red', 'student_blue', 'student_green', 'student_yellow',
         'leader_red', 'leader_blue', 'leader_green', 'leader_yellow',
-        'weapon_wood', 'weapon_baton'
+        'weapon_wood', 'weapon_baton', 'weapon_broom', 'weapon_baseballBat'
       ];
       for (let i = 0; i < sprites.length; i++) {
         this.load.image(sprites[i], './assets/sprites/' + sprites[i] + '.png');
@@ -79,8 +79,8 @@
         );
       }
 
-      // ไอคอนร้านค้า 3 ไฟล์
-      const icons = ['icon_jacket', 'icon_shoes', 'icon_drink'];
+      // ไอคอนร้านค้า 5 ไฟล์ (รวมเสื้อช็อปบุซับและเกราะอกเคนโด้ตามดีไซน์ Codex)
+      const icons = ['icon_jacket', 'icon_workCoat', 'icon_kendoVest', 'icon_shoes', 'icon_drink'];
       for (let i = 0; i < icons.length; i++) {
         this.load.image(icons[i], './assets/icons/' + icons[i] + '.png');
       }
@@ -101,13 +101,17 @@
       this.lastLeftClickTime = 0;
       this.lastLeftClickUnitId = null;
 
-      // สถานะการลากกรอบเลือก / ลากกล้อง / ลาก Minimap
+      // สถานะการลากกรอบเลือก / ลากกล้อง (เมาส์กลาง, คลิกขวาค้าง, Space+ซ้าย, โหมดลากจอ) / ลาก Minimap
       this.isDraggingBox = false;
       this.dragStartScreen = { x: 0, y: 0 };
       this.dragCurScreen = { x: 0, y: 0 };
-      this.isPanningMiddle = false;
+      this.isPanningCamera = false;
       this.panLastScreen = { x: 0, y: 0 };
+      this.isRightMouseDown = false;
+      this.rightDownScreen = { x: 0, y: 0 };
+      this.rightDidPan = false;
       this.isDraggingMinimap = false;
+      this.activeShopTab = 'weapons';
 
       // สร้างกลุ่มชั้นวัตถุโลกและชั้น UI แยกกล้องกันเด็ดขาด
       this.worldLayer = this.add.layer();
@@ -142,8 +146,9 @@
       this.zoneOverlayGfx.setDepth(-450);
       this.worldLayer.add(this.zoneOverlayGfx);
 
-      // สร้าง HUD แนวนอนบน uiCamera (แถบบน, แผงควบคุม, ร้านค้า 6 ช่อง, Minimap, กรอบลากเลือก, หน้าสรุปผล)
+      // สร้าง HUD แนวนอนบน uiCamera (แถบบน, แผงควบคุม, ปุ่ม/หน้าต่างร้านค้าอาวุธ-เกราะ, Minimap, หน้าสรุปผล)
       this.createHUD();
+      this.createShopModal();
       this.createResultOverlay();
 
       // ติดตั้งคีย์บอร์ดและเมาส์
@@ -184,6 +189,9 @@
       if (this.resultContainer) {
         this.resultContainer.setVisible(false);
       }
+      if (this.shopModalContainer) {
+        this.shopModalContainer.setVisible(false);
+      }
     }
 
     // แปลงพิกัดหน้าจอ (0..1280, 0..720) -> พิกัดโลก 2D (0..1600, 0..1600) ชดเชย scroll และ zoom แม่นยำ (Review Focus 5)
@@ -206,16 +214,21 @@
       this.clampCameraScroll();
     }
 
-    // จำกัดตำแหน่งกล้องไม่ให้เลื่อนเลยขอบแผนที่ Isometric
+    // จำกัดตำแหน่งกล้องไม่ให้เลื่อนเลยขอบแผนที่ Isometric (คำนวณจาก scrollX/scrollY จริง ไม่ใช้ midPoint ที่ค้างจากเฟรมก่อน)
     clampCameraScroll() {
       const pad = 260;
       const minX = -CONFIG.WORLD_SIZE * CONFIG.ISO_SCALE_X - pad;
       const maxX = CONFIG.WORLD_SIZE * CONFIG.ISO_SCALE_X + pad;
       const minY = -pad;
       const maxY = CONFIG.WORLD_SIZE * 2 * CONFIG.ISO_SCALE_Y + pad;
-      const centerX = Phaser.Math.Clamp(this.mainCam.midPoint.x, minX, maxX);
-      const centerY = Phaser.Math.Clamp(this.mainCam.midPoint.y, minY, maxY);
-      this.mainCam.centerOn(centerX, centerY);
+      const halfW = this.mainCam.width * 0.5;
+      const halfH = this.mainCam.height * 0.5;
+      const curCenterX = this.mainCam.scrollX + halfW;
+      const curCenterY = this.mainCam.scrollY + halfH;
+      const clampedX = Phaser.Math.Clamp(curCenterX, minX, maxX);
+      const clampedY = Phaser.Math.Clamp(curCenterY, minY, maxY);
+      this.mainCam.scrollX = clampedX - halfW;
+      this.mainCam.scrollY = clampedY - halfH;
     }
 
     // ปรับซูมกล้องในช่วง 0.65x - 1.4x (Review Focus 5)
@@ -670,8 +683,8 @@
       botBg.lineBetween(0, BOTTOM_HUD_Y, CONFIG.GAME_WIDTH, BOTTOM_HUD_Y);
       ui.add(botBg);
 
-      // --- แผงซ้ายล่าง: ปุ่มเลือกทัพ + สวิตช์โหมดมือถือ + สกิลหัวโจก ---
-      const btnAll = this.makeHudButton(62, 604, 100, 32, 'ทั้งหมด (A)', 0x1e3a8a, function () {
+      // --- แผงซ้ายล่าง: ปุ่มเลือกทัพ + สวิตช์โหมดมือถือ/ลากจอ + สกิลหัวโจก ---
+      const btnAll = this.makeHudButton(62, 604, 100, 32, 'ทั้งหมด (E)', 0x1e3a8a, function () {
         this.selectAllUnits();
       }.bind(this));
       const btnLeader = this.makeHudButton(170, 604, 100, 32, 'หัวโจก (H)', 0x991b1b, function () {
@@ -683,7 +696,7 @@
       this.modeBtnLabel = btnMode.label;
       this.modeBtnBg = btnMode.bg;
 
-      this.selectionInfoText = this.add.text(14, 628, '👑 เลือก: พี่เสือ (HP 260/260)', {
+      this.selectionInfoText = this.add.text(14, 628, '👑 เลือก: พี่เสือ (HP 100/100)', {
         fontFamily: FONT_FAMILY, fontSize: '13px', fontStyle: '500', color: '#e2e8f0'
       });
 
@@ -695,11 +708,17 @@
 
       ui.add([btnAll.container, btnLeader.container, btnMode.container, this.selectionInfoText, skillBtn.container]);
 
-      // --- แผงกลางล่าง: ร้านค้า 6 ช่องพร้อมไอคอน PNG และราคา ---
-      const shopTitle = this.add.text(404, 583, 'ร้านค้าอุปกรณ์และกำลังเสริม (คีย์ลัด 1–6)', {
-        fontFamily: FONT_FAMILY, fontSize: '12px', fontStyle: '600', color: '#94a3b8'
+      // --- แผงกลางล่าง: ปุ่มเปิดร้านอาวุธ / ร้านเสื้อเกราะ + แถบซื้อด่วน 6 ช่อง ---
+      const weaponShopBtn = this.makeHudButton(486, 598, 168, 30, '⚔️ ร้านอาวุธ (B)', 0xb45309, function () {
+        this.openShopModal('weapons');
+      }.bind(this));
+      const armorShopBtn = this.makeHudButton(662, 598, 168, 30, '🛡 ร้านเสื้อเกราะ (G)', 0x1d4ed8, function () {
+        this.openShopModal('armors');
+      }.bind(this));
+      const panHint = this.add.text(756, 590, 'เลื่อนจอ: WASD/ลูกศร/ลากคลิกขวา', {
+        fontFamily: FONT_FAMILY, fontSize: '11px', fontStyle: '500', color: '#94a3b8'
       });
-      ui.add(shopTitle);
+      ui.add([weaponShopBtn.container, armorShopBtn.container, panHint]);
 
       this.shopButtons = [];
       const shopHints = {
@@ -714,32 +733,32 @@
         const itemId = CONFIG.SHOP_ORDER[i];
         const item = CONFIG.SHOP_ITEMS[itemId];
         const cardX = 450 + i * 101;
-        const cardY = 656;
+        const cardY = 665;
 
         const cardContainer = this.add.container(cardX, cardY);
-        const cardBg = this.add.rectangle(0, 0, 94, 102, 0x1e293b, 0.98)
+        const cardBg = this.add.rectangle(0, 0, 94, 88, 0x1e293b, 0.98)
           .setStrokeStyle(2, 0x475569, 1)
           .setInteractive({ useHandCursor: true });
 
-        const keyBadge = this.add.text(-38, -44, item.hotkey, {
+        const keyBadge = this.add.text(-38, -38, item.hotkey, {
           fontFamily: FONT_FAMILY, fontSize: '11px', fontStyle: '700', color: '#94a3b8'
         });
 
-        const iconImg = this.add.image(0, -17, item.iconKey);
-        const maxIcon = 42;
+        const iconImg = this.add.image(0, -15, item.iconKey);
+        const maxIcon = 36;
         const iconScale = Math.min(maxIcon / Math.max(1, iconImg.width), maxIcon / Math.max(1, iconImg.height));
         iconImg.setScale(iconScale);
 
-        const nameTxt = this.add.text(0, 12, item.shortName, {
-          fontFamily: FONT_FAMILY, fontSize: '13px', fontStyle: '700', color: '#f8fafc'
+        const nameTxt = this.add.text(0, 9, item.shortName, {
+          fontFamily: FONT_FAMILY, fontSize: '12px', fontStyle: '700', color: '#f8fafc'
         }).setOrigin(0.5);
 
-        const hintTxt = this.add.text(0, 27, shopHints[itemId], {
+        const hintTxt = this.add.text(0, 22, shopHints[itemId], {
           fontFamily: FONT_FAMILY, fontSize: '10px', color: '#94a3b8'
         }).setOrigin(0.5);
 
-        const priceTxt = this.add.text(0, 41, item.price + '฿', {
-          fontFamily: FONT_FAMILY, fontSize: '13px', fontStyle: '700', color: '#facc15'
+        const priceTxt = this.add.text(0, 35, item.price + '฿', {
+          fontFamily: FONT_FAMILY, fontSize: '12px', fontStyle: '700', color: '#facc15'
         }).setOrigin(0.5);
 
         cardBg.on('pointerover', function () {
@@ -802,6 +821,196 @@
 
       container.add([bg, label]);
       return { container: container, bg: bg, label: label };
+    }
+
+    // สร้างหน้าต่างร้านค้า 3 แท็บ (ร้านอาวุธ / ร้านเสื้อเกราะ / ของเสริม) ตามดีไซน์ Codex
+    createShopModal() {
+      this.shopModalContainer = this.add.container(CONFIG.GAME_WIDTH / 2, CONFIG.GAME_HEIGHT / 2 - 22);
+      this.shopModalContainer.setVisible(false);
+      this.shopModalContainer.setDepth(9500);
+
+      // ฉากหลังมืดกดด้านนอกเพื่อปิดหน้าต่างร้านค้าได้ทันที (และกันคลิกทะลุลงแผนที่)
+      const backdrop = this.add.rectangle(0, 22, CONFIG.GAME_WIDTH, CONFIG.GAME_HEIGHT, 0x020617, 0.68)
+        .setInteractive();
+      backdrop.on('pointerdown', function (pointer) {
+        if (pointer.rightButtonDown()) return;
+        this.closeShopModal();
+      }.bind(this));
+
+      // กล่องหน้าต่างหลัก (รับคลิกไว้ไม่ให้ปิดเวลาคลิกภายในกล่อง)
+      const panelHit = this.add.rectangle(0, 0, 780, 444, 0x0f172a, 0.98)
+        .setStrokeStyle(2.5, 0xf59e0b, 0.95)
+        .setInteractive();
+
+      const headerTitle = this.add.text(-364, -196, '🛒 ร้านค้าโรงเรียน — อาวุธ & เสื้อเกราะ (ออกแบบโดย Codex)', {
+        fontFamily: FONT_FAMILY, fontSize: '20px', fontStyle: '800', color: '#fef08a'
+      });
+
+      this.shopModalCashText = this.add.text(-364, -162, '💰 เงินคงเหลือ: 120฿ · เลือก: หัวโจก', {
+        fontFamily: FONT_FAMILY, fontSize: '13px', fontStyle: '600', color: '#cbd5e1'
+      });
+
+      const closeBtn = this.makeHudButton(330, -184, 92, 34, '✕ ปิด (Esc)', 0x475569, function () {
+        this.closeShopModal();
+      }.bind(this));
+
+      // แท็บ 3 หมวดตาม CONFIG.SHOP_TABS
+      this.shopTabButtons = [];
+      for (let i = 0; i < CONFIG.SHOP_TABS.length; i++) {
+        const tab = CONFIG.SHOP_TABS[i];
+        const tx = -246 + i * 246;
+        const tBtn = this.makeHudButton(tx, -118, 228, 38, tab.label, 0x1e293b, function () {
+          this.selectShopTab(tab.id);
+        }.bind(this));
+        this.shopTabButtons.push({ id: tab.id, bg: tBtn.bg, label: tBtn.label, container: tBtn.container });
+      }
+
+      // พื้นที่วางการ์ดไอเทมของแท็บปัจจุบัน
+      this.shopCardsLayer = this.add.container(0, 32);
+      this.shopModalCards = [];
+
+      const tipText = this.add.text(0, 198, 'กฎอัปเกรด: ซื้อของเทียร์สูงทับเทียร์ต่ำได้ (ห้ามลดขั้น) · ซื้อให้หัวโจกก่อนเมื่อเลือกหลายคน · คลิกการ์ดเพื่อซื้อทันที', {
+        fontFamily: FONT_FAMILY, fontSize: '12px', color: '#94a3b8'
+      }).setOrigin(0.5);
+
+      const children = [backdrop, panelHit, headerTitle, this.shopModalCashText, closeBtn.container];
+      this.shopTabButtons.forEach(function (tb) { children.push(tb.container); });
+      children.push(this.shopCardsLayer, tipText);
+      this.shopModalContainer.add(children);
+      this.uiLayer.add(this.shopModalContainer);
+
+      this.renderShopTabCards();
+    }
+
+    openShopModal(tabId) {
+      if (this.resultContainer && this.resultContainer.visible) return;
+      if (tabId) {
+        this.activeShopTab = tabId;
+      }
+      this.renderShopTabCards();
+      this.refreshShopModalState();
+      this.shopModalContainer.setVisible(true);
+    }
+
+    closeShopModal() {
+      if (this.shopModalContainer) {
+        this.shopModalContainer.setVisible(false);
+      }
+    }
+
+    toggleShopModal(tabId) {
+      if (this.shopModalContainer.visible && (!tabId || this.activeShopTab === tabId)) {
+        this.closeShopModal();
+      } else {
+        this.openShopModal(tabId || this.activeShopTab);
+      }
+    }
+
+    selectShopTab(tabId) {
+      this.activeShopTab = tabId;
+      this.renderShopTabCards();
+      this.refreshShopModalState();
+    }
+
+    // สร้างการ์ดสินค้าในหน้าต่างร้านค้าตามแท็บที่เลือก
+    renderShopTabCards() {
+      this.shopCardsLayer.removeAll(true);
+      this.shopModalCards = [];
+
+      const tab = CONFIG.SHOP_TABS.find(function (t) { return t.id === this.activeShopTab; }.bind(this)) || CONFIG.SHOP_TABS[0];
+
+      // ไฮไลต์ปุ่มแท็บที่กำลังเปิด
+      for (let i = 0; i < this.shopTabButtons.length; i++) {
+        const tb = this.shopTabButtons[i];
+        const active = tb.id === tab.id;
+        tb.bg.setFillStyle(active ? 0xd97706 : 0x1e293b, 1);
+        tb.bg.setStrokeStyle(2, active ? 0xfef08a : 0x475569, 1);
+      }
+
+      const items = tab.items;
+      const count = items.length;
+      const cardW = count === 4 ? 174 : 226;
+      const gap = 14;
+      const totalW = count * cardW + (count - 1) * gap;
+      const startX = -totalW / 2 + cardW / 2;
+
+      const tierColors = { 1: 0x16a34a, 2: 0x2563eb, 3: 0xd97706 };
+
+      for (let i = 0; i < count; i++) {
+        const itemId = items[i];
+        const item = CONFIG.SHOP_ITEMS[itemId];
+        const cx = startX + i * (cardW + gap);
+        const card = this.add.container(cx, 0);
+
+        const bg = this.add.rectangle(0, 0, cardW, 250, 0x1e293b, 0.98)
+          .setStrokeStyle(2, 0x475569, 1)
+          .setInteractive({ useHandCursor: true });
+
+        // ป้ายเทียร์ T1 / T2 / T3
+        const tierLabel = item.tier ? 'TIER ' + item.tier : 'เสริม';
+        const tierBg = this.add.rectangle(-cardW / 2 + 34, -106, 56, 20, tierColors[item.tier] || 0x475569, 1);
+        const tierTxt = this.add.text(-cardW / 2 + 34, -106, tierLabel, {
+          fontFamily: FONT_FAMILY, fontSize: '11px', fontStyle: '800', color: '#ffffff'
+        }).setOrigin(0.5);
+
+        // ไอคอน PNG ของอาวุธหรือเกราะ
+        const iconBg = this.add.circle(0, -52, 38, 0x0f172a, 0.9).setStrokeStyle(1.5, 0x334155);
+        const icon = this.add.image(0, -52, item.iconKey);
+        const sc = Math.min(58 / Math.max(1, icon.width), 58 / Math.max(1, icon.height));
+        icon.setScale(sc);
+
+        const nameTxt = this.add.text(0, 8, item.name, {
+          fontFamily: FONT_FAMILY, fontSize: '15px', fontStyle: '800', color: '#f8fafc',
+          align: 'center', wordWrap: { width: cardW - 16 }
+        }).setOrigin(0.5);
+
+        const descTxt = this.add.text(0, 48, item.desc || '', {
+          fontFamily: FONT_FAMILY, fontSize: '12px', color: '#cbd5e1',
+          align: 'center', wordWrap: { width: cardW - 18 }
+        }).setOrigin(0.5);
+
+        const buyBtnBg = this.add.rectangle(0, 96, cardW - 26, 36, 0x15803d, 1)
+          .setStrokeStyle(1.5, 0x4ade80, 0.9);
+        const buyBtnTxt = this.add.text(0, 96, 'ซื้อ ' + item.price + '฿', {
+          fontFamily: FONT_FAMILY, fontSize: '15px', fontStyle: '800', color: '#fef08a'
+        }).setOrigin(0.5);
+
+        bg.on('pointerover', function () {
+          bg.setFillStyle(0x2b3b52, 1);
+          bg.setStrokeStyle(2, 0xfacc15, 1);
+        });
+        bg.on('pointerout', function () {
+          bg.setFillStyle(0x1e293b, 0.98);
+          bg.setStrokeStyle(2, 0x475569, 1);
+        });
+        bg.on('pointerdown', function (pointer) {
+          if (pointer.rightButtonDown()) return;
+          this.buyShopItem(itemId);
+          this.refreshShopModalState();
+        }.bind(this));
+
+        card.add([bg, tierBg, tierTxt, iconBg, icon, nameTxt, descTxt, buyBtnBg, buyBtnTxt]);
+        this.shopCardsLayer.add(card);
+        this.shopModalCards.push({ itemId: itemId, price: item.price, card: card, buyBtnBg: buyBtnBg, buyBtnTxt: buyBtnTxt });
+      }
+    }
+
+    refreshShopModalState() {
+      if (!this.shopModalContainer) return;
+      const p = this.state.players[this.humanSlot];
+      const unitCount = LOGIC.getUnitCount(this.state, this.humanSlot);
+      const popCap = LOGIC.getPopCap(this.state, this.humanSlot, this.mapData, CONFIG);
+      this.shopModalCashText.setText(
+        '💰 เงินคงเหลือ: ' + Math.floor(p.cash) + '฿   ·   👥 ' + unitCount + '/' + popCap + '   ·   ' + this.selectionInfoText.text
+      );
+
+      for (let i = 0; i < this.shopModalCards.length; i++) {
+        const c = this.shopModalCards[i];
+        const ok = p.alive && p.cash >= c.price && (c.itemId !== 'recruit' || unitCount < popCap);
+        c.card.setAlpha(ok ? 1 : 0.56);
+        c.buyBtnBg.setFillStyle(ok ? 0x15803d : 0x475569, 1);
+        c.buyBtnTxt.setColor(ok ? '#fef08a' : '#fca5a5');
+      }
     }
 
     // สร้างหน้าสรุปผลชนะ/แพ้ (ตาราง 4 โรงเรียน + ปุ่มดูบอทแข่งต่อ + ปุ่มเล่นอีกครั้ง)
@@ -930,6 +1139,10 @@
         A: Phaser.Input.Keyboard.KeyCodes.A,
         S: Phaser.Input.Keyboard.KeyCodes.S,
         D: Phaser.Input.Keyboard.KeyCodes.D,
+        E: Phaser.Input.Keyboard.KeyCodes.E,
+        B: Phaser.Input.Keyboard.KeyCodes.B,
+        G: Phaser.Input.Keyboard.KeyCodes.G,
+        ESC: Phaser.Input.Keyboard.KeyCodes.ESC,
         UP: Phaser.Input.Keyboard.KeyCodes.UP,
         DOWN: Phaser.Input.Keyboard.KeyCodes.DOWN,
         LEFT: Phaser.Input.Keyboard.KeyCodes.LEFT,
@@ -948,12 +1161,28 @@
         SIX: Phaser.Input.Keyboard.KeyCodes.SIX
       });
 
-      // คีย์ลัดคำสั่งเกม (A, H, Q, F, 1-6, P, Space)
+      // คีย์ลัดคำสั่งเกม (WASD/ลูกศร เลื่อนจอ, E/Ctrl+A เลือกทั้งหมด, B ร้านอาวุธ, G ร้านเกราะ, Esc ปิดร้าน, H, Q, F, 1-6, P)
       this.input.keyboard.on('keydown', function (ev) {
         if (this.resultContainer.visible) return;
         const code = ev.code;
-        if (code === 'KeyA' && !ev.repeat && !this.keys.W.isDown && !this.keys.S.isDown && !this.keys.D.isDown) {
-          // กด A สั้น ๆ เลือกทั้งหมด (ถ้ากดค้างใน update ใช้เลื่อนกล้องได้ด้วย)
+        if (code === 'Escape') {
+          if (this.shopModalContainer.visible) {
+            this.closeShopModal();
+          }
+          return;
+        }
+        if (code === 'KeyB') {
+          this.toggleShopModal('weapons');
+          return;
+        }
+        if (code === 'KeyG') {
+          this.toggleShopModal('armors');
+          return;
+        }
+        if (this.shopModalContainer.visible) return;
+
+        if (code === 'KeyE' || (code === 'KeyA' && ev.ctrlKey)) {
+          if (ev.ctrlKey) ev.preventDefault();
           this.selectAllUnits();
         } else if (code === 'KeyH') {
           this.selectLeader(true);
@@ -964,8 +1193,6 @@
           this.showToast('โหมดเดินบุก (Attack-Move): คลิกซ้ายบนพื้นเพื่อสั่งบุก');
         } else if (code === 'KeyP') {
           this.togglePause();
-        } else if (code === 'Space') {
-          this.selectLeader(true);
         } else if (code === 'Digit1') {
           this.buyShopItem('wood');
         } else if (code === 'Digit2') {
@@ -983,14 +1210,14 @@
 
       // ซูมด้วยลูกกลิ้งเมาส์ (0.65x - 1.4x)
       this.input.on('wheel', function (pointer, gameObjects, deltaX, deltaY) {
-        if (this.resultContainer.visible) return;
+        if (this.resultContainer.visible || this.shopModalContainer.visible) return;
         const step = deltaY > 0 ? -0.1 : 0.1;
         this.setCameraZoom(this.mainCam.zoom + step);
       }.bind(this));
 
       // กดเมาส์ลง
       this.input.on('pointerdown', function (pointer) {
-        if (this.resultContainer.visible) return;
+        if (this.resultContainer.visible || this.shopModalContainer.visible) return;
         const sx = pointer.x;
         const sy = pointer.y;
 
@@ -1006,18 +1233,20 @@
           return;
         }
 
-        // 3. ปุ่มกลาง = ลากเลื่อนกล้อง
-        if (pointer.middleButtonDown()) {
-          this.isPanningMiddle = true;
+        // 3. ปุ่มกลาง หรือ Space+คลิกซ้าย หรือโหมดลากจอ = ลากเลื่อนกล้องทันที
+        if (pointer.middleButtonDown() || this.keys.SPACE.isDown || (!pointer.rightButtonDown() && this.commandMode === 'pan')) {
+          this.isPanningCamera = true;
           this.panLastScreen = { x: sx, y: sy };
           return;
         }
 
-        // 4. คลิกขวา = สั่งเดินปกติ (move) / Shift+คลิกขวา = เดินบุก (attackMove) / คลิกขวาศัตรูหรือฐานศัตรู = โจมตี
+        // 4. คลิกขวา: ถ้าคลิกสั้น = สั่งเดิน/โจมตี, ถ้ากดค้างแล้วลาก (>12px) = เลื่อนกล้องดูโซนอื่นได้สะดวก!
         if (pointer.rightButtonDown()) {
           this.armedAttackMove = false;
-          const forceAttackMove = this.keys.SHIFT.isDown;
-          this.issueFieldOrderAtScreen(sx, sy, forceAttackMove ? 'attackMove' : 'move');
+          this.isRightMouseDown = true;
+          this.rightDidPan = false;
+          this.rightDownScreen = { x: sx, y: sy };
+          this.panLastScreen = { x: sx, y: sy };
           return;
         }
 
@@ -1049,13 +1278,29 @@
           }
           return;
         }
-        if (this.isPanningMiddle) {
+        if (this.isPanningCamera) {
           const dx = (pointer.x - this.panLastScreen.x) / this.mainCam.zoom;
           const dy = (pointer.y - this.panLastScreen.y) / this.mainCam.zoom;
           this.mainCam.scrollX -= dx;
           this.mainCam.scrollY -= dy;
           this.clampCameraScroll();
           this.panLastScreen = { x: pointer.x, y: pointer.y };
+          return;
+        }
+        if (this.isRightMouseDown) {
+          const movedFromStart = Math.hypot(
+            pointer.x - this.rightDownScreen.x,
+            pointer.y - this.rightDownScreen.y
+          );
+          if (this.rightDidPan || movedFromStart > 12) {
+            this.rightDidPan = true;
+            const dx = (pointer.x - this.panLastScreen.x) / this.mainCam.zoom;
+            const dy = (pointer.y - this.panLastScreen.y) / this.mainCam.zoom;
+            this.mainCam.scrollX -= dx;
+            this.mainCam.scrollY -= dy;
+            this.clampCameraScroll();
+            this.panLastScreen = { x: pointer.x, y: pointer.y };
+          }
           return;
         }
         if (this.isDraggingBox) {
@@ -1070,8 +1315,18 @@
           this.isDraggingMinimap = false;
           return;
         }
-        if (this.isPanningMiddle) {
-          this.isPanningMiddle = false;
+        if (this.isPanningCamera) {
+          this.isPanningCamera = false;
+          return;
+        }
+        if (this.isRightMouseDown) {
+          const didPan = this.rightDidPan;
+          this.isRightMouseDown = false;
+          this.rightDidPan = false;
+          if (!didPan) {
+            const forceAttackMove = this.keys.SHIFT.isDown;
+            this.issueFieldOrderAtScreen(pointer.x, pointer.y, forceAttackMove ? 'attackMove' : 'move');
+          }
           return;
         }
         if (this.isDraggingBox) {
@@ -1273,7 +1528,7 @@
     }
 
     cycleCommandMode() {
-      const order = ['select', 'move', 'attackMove'];
+      const order = ['select', 'move', 'attackMove', 'pan'];
       const nextIdx = (order.indexOf(this.commandMode) + 1) % order.length;
       this.commandMode = order[nextIdx];
       if (this.commandMode === 'select') {
@@ -1282,9 +1537,12 @@
       } else if (this.commandMode === 'move') {
         this.modeBtnLabel.setText('โหมด: เดิน/ถอย');
         this.modeBtnBg.setFillStyle(0x15803d, 0.95);
-      } else {
+      } else if (this.commandMode === 'attackMove') {
         this.modeBtnLabel.setText('โหมด: บุกตี');
         this.modeBtnBg.setFillStyle(0xc2410c, 0.95);
+      } else {
+        this.modeBtnLabel.setText('โหมด: ลากจอ');
+        this.modeBtnBg.setFillStyle(0x0284c7, 0.95);
       }
     }
 
@@ -1413,6 +1671,26 @@
         gfx.lineStyle(2.5, 0xffffff, 1);
         gfx.beginPath();
         gfx.arc(-4, 0, 22, -0.95, 0.95, false);
+        gfx.strokePath();
+      } else if (weapon === 'baseballBat') {
+        // รอยหวดไม้เบสบอลเจาะเกราะสีแดง-ทองทรงพลัง
+        gfx.lineStyle(6, 0xef4444, 0.96);
+        gfx.beginPath();
+        gfx.arc(-6, 0, 28, -1.2, 1.2, false);
+        gfx.strokePath();
+        gfx.lineStyle(2.5, 0xfef08a, 1);
+        gfx.beginPath();
+        gfx.arc(-4, 0, 23, -1.0, 1.0, false);
+        gfx.strokePath();
+      } else if (weapon === 'broom') {
+        // รอยกวาดไม้กวาดด้ามยาวระยะกว้างสีเขียวมรกต-ทอง
+        gfx.lineStyle(5, 0x10b981, 0.95);
+        gfx.beginPath();
+        gfx.arc(-6, 0, 32, -1.25, 1.25, false);
+        gfx.strokePath();
+        gfx.lineStyle(2, 0xfde047, 1);
+        gfx.beginPath();
+        gfx.arc(-4, 0, 26, -1.05, 1.05, false);
         gfx.strokePath();
       } else if (weapon === 'wood') {
         // รอยฟาดไม้หน้าสามสีส้ม-ทองโค้งกว้าง
@@ -1600,11 +1878,11 @@
       const dtSec = Math.min(0.1, deltaMs / 1000);
       this.simTime += dtSec;
 
-      // เลื่อนกล้องด้วยปุ่มลูกศร หรือ WASD
-      if (!this.resultContainer.visible) {
+      // เลื่อนกล้องด้วยปุ่มลูกศร หรือ WASD ครบทุกทิศ (แก้บั๊ก midPoint และ KeyA แล้ว)
+      if (!this.resultContainer.visible && !this.shopModalContainer.visible) {
         const pan = (CONFIG.CAMERA.panSpeed * dtSec) / this.mainCam.zoom;
         let moved = false;
-        if (this.keys.LEFT.isDown || (this.keys.A.isDown && this.keys.SHIFT.isDown)) {
+        if (this.keys.LEFT.isDown || this.keys.A.isDown) {
           this.mainCam.scrollX -= pan;
           moved = true;
         }
@@ -1774,12 +2052,16 @@
         vis.body.setPosition(0, bobY);
         vis.body.setRotation(u.stunTimer > 0 ? Math.sin(this.simTime * 22) * 0.12 : 0);
 
-        // ซ้อน Sprite อาวุธที่มือ (weapon_wood / weapon_baton) พร้อมจังหวะง้าง-เหวี่ยงฟาดซิงก์กับเฟรมโจมตี
-        if (u.weapon) {
-          const weaponKey = u.weapon === 'baton' ? 'weapon_baton' : 'weapon_wood';
+        // ซ้อน Sprite อาวุธที่มือ (wood / baton / broom / baseballBat) พร้อมจังหวะง้าง-เหวี่ยงฟาดซิงก์กับเฟรมโจมตี
+        if (u.weapon && CONFIG.SHOP_ITEMS[u.weapon]) {
+          const weaponKey = CONFIG.SHOP_ITEMS[u.weapon].iconKey || 'weapon_wood';
           if (vis.weaponSprite.texture.key !== weaponKey) {
             vis.weaponSprite.setTexture(weaponKey);
           }
+          const weaponScale = u.weapon === 'broom'
+            ? (vis.isLeader ? 0.68 : 0.60)
+            : (vis.isLeader ? 0.56 : 0.48);
+          vis.weaponSprite.setScale(weaponScale);
           vis.weaponSprite.setVisible(true);
           vis.weaponSprite.setFlipX(dir < 0);
           vis.weaponSprite.setOrigin(dir >= 0 ? 0.18 : 0.82, 0.82);
@@ -1818,10 +2100,16 @@
           vis.weaponSprite.setVisible(false);
         }
 
-        // อัปเดตหลอดเลือด เกราะ วงแหวนเลือก ออร่าบัฟ และดาวสตัน
+        // อัปเดตหลอดเลือด เกราะ (แยกสีตามเทียร์ T1/T2/T3) วงแหวนเลือก ออร่าบัฟ และดาวสตัน
         const hpRatio = Phaser.Math.Clamp(u.hp / Math.max(1, u.maxHp), 0, 1);
         vis.hpFill.setDisplaySize(Math.max(1, vis.hpW * hpRatio), 5);
-        vis.jacketBadge.setVisible(u.hasJacket);
+        const armorId = u.armor || (u.hasJacket ? 'jacket' : null);
+        if (armorId) {
+          vis.jacketBadge.setVisible(true);
+          vis.jacketBadge.setText(armorId === 'kendoVest' ? '🛡★' : armorId === 'workCoat' ? '🛡+' : '🛡');
+        } else {
+          vis.jacketBadge.setVisible(false);
+        }
         vis.selectRing.setVisible(this.selectedUnitIds.has(u.id));
 
         const hasBuff = u.buffAtkTimer > 0 || u.buffDefTimer > 0 || u.buffSpdTimer > 0;
@@ -1975,6 +2263,9 @@
       }
 
       this.refreshSelectionText();
+      if (this.shopModalContainer && this.shopModalContainer.visible) {
+        this.refreshShopModalState();
+      }
     }
 
     refreshSelectionText() {
@@ -1990,16 +2281,20 @@
         const u = selected[0];
         const schoolCfg = CONFIG.SCHOOLS[this.state.players[this.humanSlot].school];
         const title = u.role === 'leader' ? '👑 ' + schoolCfg.leaderName : '👤 นักเรียน #' + u.id;
-        const wStr = u.weapon === 'baton' ? '🏏 กระบอง' : u.weapon === 'wood' ? '🪵 ไม้' : '✊ มือเปล่า';
-        const gearStr = (u.hasJacket ? ' 🧥' : '') + (u.hasShoes ? ' 👟' : '');
-        this.selectionInfoText.setText(title + ' · HP ' + Math.round(u.hp) + '/' + u.maxHp + ' · ' + wStr + gearStr);
+        const wItem = u.weapon ? CONFIG.SHOP_ITEMS[u.weapon] : null;
+        const aId = u.armor || (u.hasJacket ? 'jacket' : null);
+        const aItem = aId ? CONFIG.SHOP_ITEMS[aId] : null;
+        const wStr = wItem ? '⚔️ ' + wItem.shortName : '✊ มือเปล่า';
+        const aStr = aItem ? ' · 🛡 ' + aItem.shortName : '';
+        const sStr = u.hasShoes ? ' 👟' : '';
+        this.selectionInfoText.setText(title + ' · HP ' + Math.round(u.hp) + '/' + u.maxHp + ' · ' + wStr + aStr + sStr);
         return;
       }
       const hasL = selected.some(function (u) { return u.role === 'leader'; });
-      const batons = selected.filter(function (u) { return u.weapon === 'baton'; }).length;
-      const woods = selected.filter(function (u) { return u.weapon === 'wood'; }).length;
+      const armedCount = selected.filter(function (u) { return Boolean(u.weapon); }).length;
+      const armoredCount = selected.filter(function (u) { return Boolean(u.armor || u.hasJacket); }).length;
       this.selectionInfoText.setText(
-        (hasL ? '👑 หัวโจก + ' : '👥 ') + 'เลือก ' + selected.length + ' คน · 🪵' + woods + ' 🏏' + batons
+        (hasL ? '👑 หัวโจก + ' : '👥 ') + 'เลือก ' + selected.length + ' คน · ⚔️ ' + armedCount + ' · 🛡 ' + armoredCount
       );
     }
 

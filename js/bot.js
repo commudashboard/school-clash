@@ -141,70 +141,87 @@
       }
     }
 
-    // ติดตามอุปกรณ์ที่วางแผนซื้อในรอบนี้ เพื่อไม่ให้ซื้อซ้ำให้ตัวเดิม
-    const plannedWeapon = new Map();
-    const plannedJacket = new Map();
-    myUnits.forEach(function (u) {
-      plannedWeapon.set(u.id, u.weapon);
-      plannedJacket.set(u.id, u.hasJacket);
-    });
-
     // 2.1 ถ้าหัวโจกบาดเจ็บหนัก (< 45%) ซื้อน้ำดื่มฉุกเฉินก่อน
     if (leader && leader.hp < leader.maxHp * 0.45 && budget >= config.SHOP_ITEMS.drink.price) {
       commands.push({ type: 'buyItem', slot: slot, itemId: 'drink', unitIds: [leader.id] });
       budget -= config.SHOP_ITEMS.drink.price;
     }
 
-    // 2.2 ซื้ออาวุธ/เกราะให้หัวโจกก่อน (ไม้หน้าสาม -> กระบองเหล็ก -> แจ็คเก็ต)
-    if (leader) {
-      if (plannedWeapon.get(leader.id) === null && budget >= config.SHOP_ITEMS.wood.price) {
-        commands.push({ type: 'buyItem', slot: slot, itemId: 'wood', unitIds: [leader.id] });
-        plannedWeapon.set(leader.id, 'wood');
-        budget -= config.SHOP_ITEMS.wood.price;
-      } else if (plannedWeapon.get(leader.id) === 'wood' && budget >= config.SHOP_ITEMS.baton.price) {
-        commands.push({ type: 'buyItem', slot: slot, itemId: 'baton', unitIds: [leader.id] });
-        plannedWeapon.set(leader.id, 'baton');
-        budget -= config.SHOP_ITEMS.baton.price;
-      } else if (!plannedJacket.get(leader.id) && budget >= config.SHOP_ITEMS.jacket.price && myUnits.length >= 4) {
-        commands.push({ type: 'buyItem', slot: slot, itemId: 'jacket', unitIds: [leader.id] });
-        plannedJacket.set(leader.id, true);
-        budget -= config.SHOP_ITEMS.jacket.price;
-      }
-    }
-
-    // 2.3 จ้างลูกน้องเพิ่มเมื่อยังมีที่ว่าง Pop Cap (เคารพช่องจองหัวโจก)
-    if (effectivePop < popCap && budget >= config.SHOP_ITEMS.recruit.price) {
+    // 2.2 จ้างลูกน้องเพิ่มเมื่อกำลังพลต่ำกว่าเกณฑ์ หรือยังมีที่ว่าง Pop Cap
+    const needCoreSquad = myUnits.length < diff.minCaptureSquad && effectivePop < popCap;
+    if (needCoreSquad && budget >= config.SHOP_ITEMS.recruit.price) {
       commands.push({ type: 'buyItem', slot: slot, itemId: 'recruit' });
       budget -= config.SHOP_ITEMS.recruit.price;
       effectivePop += 1;
     }
 
-    // 2.4 ติดอาวุธให้ลูกน้องแนวหน้า หรืออัปเกรดกระบอง/เกราะตามงบที่เหลือ
-    const unarmedStudent = myUnits.find(function (u) {
-      return u.role === 'student' && plannedWeapon.get(u.id) === null;
+    // 2.3 เลือกเทียร์เป้าหมายตามจำนวนโซนกลางที่ครองและเวลาแข่ง (ตามดีไซน์ Codex)
+    const myMidCountForShop = state.zones.filter(function (z) {
+      return z.type !== 'school' && z.owner === slot;
+    }).length;
+    const targetTier = (myMidCountForShop >= 2 || state.elapsed >= 120)
+      ? 3
+      : myMidCountForShop === 1
+        ? 2
+        : 1;
+
+    // เรียงลำดับสิทธิ์รับอุปกรณ์: หัวโจกก่อนแล้วเรียง ID
+    const gearOrder = myUnits.slice().sort(function (a, b) {
+      if (a.role !== b.role) return a.role === 'leader' ? -1 : 1;
+      return a.id - b.id;
     });
-    if (unarmedStudent && budget >= config.SHOP_ITEMS.wood.price) {
-      commands.push({ type: 'buyItem', slot: slot, itemId: 'wood', unitIds: [unarmedStudent.id] });
-      plannedWeapon.set(unarmedStudent.id, 'wood');
-      budget -= config.SHOP_ITEMS.wood.price;
+
+    function getUnitWeaponTier(u) {
+      return u.weapon && config.SHOP_ITEMS[u.weapon] ? (config.SHOP_ITEMS[u.weapon].tier || 0) : 0;
+    }
+    function getUnitArmorTier(u) {
+      const aId = u.armor !== undefined ? u.armor : (u.hasJacket ? 'jacket' : null);
+      return aId && config.SHOP_ITEMS[aId] ? (config.SHOP_ITEMS[aId].tier || 0) : 0;
     }
 
-    const batonCandidate = myUnits.find(function (u) {
-      return plannedWeapon.get(u.id) !== 'baton';
-    });
-    if (batonCandidate && budget >= config.SHOP_ITEMS.baton.price + 40) {
-      commands.push({ type: 'buyItem', slot: slot, itemId: 'baton', unitIds: [batonCandidate.id] });
-      plannedWeapon.set(batonCandidate.id, 'baton');
-      budget -= config.SHOP_ITEMS.baton.price;
+    const desiredArmorId = targetTier === 3 ? 'kendoVest' : targetTier === 2 ? 'workCoat' : 'jacket';
+    function chooseDesiredWeaponId(unit) {
+      if (targetTier === 1) return 'wood';
+      if (targetTier === 2) return 'baton';
+      // T3: เลือกไม้เบสบอลเจาะเกราะเมื่อมีศัตรูใส่เกราะใกล้ตัว มิฉะนั้นเลือกไม้กวาดระยะยาว
+      const armoredEnemyNear = enemyUnits.some(function (e) {
+        const hasArmor = Boolean(e.armor || e.hasJacket);
+        return hasArmor && dist(unit.x, unit.y, e.x, e.y) <= config.COMBAT.aggroRange;
+      });
+      return armoredEnemyNear ? 'baseballBat' : 'broom';
     }
 
-    const noJacketUnit = myUnits.find(function (u) {
-      return !plannedJacket.get(u.id);
-    });
-    if (noJacketUnit && budget >= config.SHOP_ITEMS.jacket.price + 30) {
-      commands.push({ type: 'buyItem', slot: slot, itemId: 'jacket', unitIds: [noJacketUnit.id] });
-      plannedJacket.set(noJacketUnit.id, true);
-      budget -= config.SHOP_ITEMS.jacket.price;
+    function tryBuyCategory(category) {
+      for (let i = 0; i < gearOrder.length; i++) {
+        const u = gearOrder[i];
+        const itemId = category === 'armor' ? desiredArmorId : chooseDesiredWeaponId(u);
+        const item = config.SHOP_ITEMS[itemId];
+        const curTier = category === 'armor' ? getUnitArmorTier(u) : getUnitWeaponTier(u);
+        if (item.tier > curTier) {
+          // ถ้างบยังไม่พอราคาเทียร์เป้าหมาย ให้เก็บเงินข้ามรอบ (ไม่ซื้อเทียร์ต่ำกว่าเป้าหมาย)
+          if (budget >= item.price) {
+            commands.push({ type: 'buyItem', slot: slot, itemId: itemId, unitIds: [u.id] });
+            budget -= item.price;
+            return true;
+          }
+          return false;
+        }
+      }
+      return false;
+    }
+
+    // ถ้าฐานถูกคุกคามให้ซื้อเกราะก่อน มิฉะนั้นซื้ออาวุธก่อน (ได้ 1 ชิ้นต่อรอบตัดสินใจ)
+    const primaryCat = baseThreats.length > 0 ? 'armor' : 'weapon';
+    const secondaryCat = primaryCat === 'armor' ? 'weapon' : 'armor';
+    if (!tryBuyCategory(primaryCat)) {
+      tryBuyCategory(secondaryCat);
+    }
+
+    // หากยังมีงบเหลือและยังไม่เต็ม Pop Cap ให้จ้างลูกน้องเพิ่ม
+    if (!needCoreSquad && effectivePop < popCap && budget >= config.SHOP_ITEMS.recruit.price) {
+      commands.push({ type: 'buyItem', slot: slot, itemId: 'recruit' });
+      budget -= config.SHOP_ITEMS.recruit.price;
+      effectivePop += 1;
     }
 
     // =========================================================================

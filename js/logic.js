@@ -61,9 +61,10 @@
           y: u.y,
           hp: u.hp,
           maxHp: u.maxHp,
-          weapon: u.weapon,
-          hasJacket: u.hasJacket,
-          hasShoes: u.hasShoes,
+          weapon: u.weapon || null,
+          armor: u.armor !== undefined ? u.armor : (u.hasJacket ? 'jacket' : null),
+          hasJacket: Boolean(u.armor || u.hasJacket),
+          hasShoes: Boolean(u.hasShoes),
           order: {
             type: u.order.type,
             tx: u.order.tx,
@@ -109,6 +110,7 @@
       hp: base.maxHp,
       maxHp: base.maxHp,
       weapon: null,
+      armor: null,
       hasJacket: false,
       hasShoes: false,
       order: { type: 'idle', tx: x, ty: y, targetId: null },
@@ -226,7 +228,7 @@
         state.units.push(createUnitObject(state.nextUnitId++, slot, 'student', pt.x, pt.y, config));
       }
       if (players[slot].isBot) {
-        state.botTimers[slot] = 0.25 * slot;
+        state.botTimers[slot] = 1.6 + 0.25 * slot;
       }
     }
 
@@ -318,28 +320,38 @@
     let range = base.range;
     let speed = base.speed;
     let attackCooldown = base.attackCooldown;
-    let damageReduce = passive.damageReduce || 0;
+    let skillDamageReduce = passive.damageReduce || 0;
+    let armorDamageReduce = 0;
+    let armorPierce = 0;
+    let regenPerSec = 0;
     let stunChance = 0;
     let stunDuration = 0;
 
-    // โบนัสติดตัวโรงเรียนสายฟ้า
+    // โบนัสติดตัว (หากมีการกำหนดใน passive)
     if (passive.moveSpeedMult) {
       speed *= passive.moveSpeedMult;
     }
 
-    // โบนัสอาวุธ (ไม้หน้าสาม / กระบองเหล็ก)
+    // โบนัสอาวุธ (ไม้หน้าสาม / กระบองเหล็ก / ไม้กวาดด้ามยาว / ไม้เบสบอลชมรม)
     if (unit.weapon && config.SHOP_ITEMS[unit.weapon]) {
       const wItem = config.SHOP_ITEMS[unit.weapon];
       atk += wItem.atkBonus || 0;
       range += wItem.rangeBonus || 0;
+      if (wItem.atkSpeedMult && wItem.atkSpeedMult > 0) {
+        attackCooldown /= wItem.atkSpeedMult;
+      }
+      armorPierce = wItem.armorPierce || 0;
       stunChance = wItem.stunChance || 0;
       stunDuration = wItem.stunDuration || 0;
     }
 
-    // โบนัสเกราะ (เสื้อแจ็คเก็ตหนา)
-    if (unit.hasJacket) {
-      maxHp += config.SHOP_ITEMS.jacket.maxHpBonus;
-      damageReduce += config.SHOP_ITEMS.jacket.damageReduce;
+    // โบนัสเสื้อเกราะ (อ่านจาก unit.armor เพียงแหล่งเดียว และรองรับ state เดิมจาก hasJacket)
+    const armorId = unit.armor !== undefined ? unit.armor : (unit.hasJacket ? 'jacket' : null);
+    if (armorId && config.SHOP_ITEMS[armorId]) {
+      const aItem = config.SHOP_ITEMS[armorId];
+      maxHp += aItem.maxHpBonus || 0;
+      armorDamageReduce += aItem.damageReduce || 0;
+      regenPerSec += aItem.regenPerSec || 0;
     }
 
     // โบนัสรองเท้าผ้าใบ
@@ -354,13 +366,13 @@
       attackCooldown /= spdSkill.atkSpeedMult;
     }
     if (unit.buffDefTimer > 0) {
-      damageReduce += config.SCHOOLS.iron.skill.damageReduce;
+      skillDamageReduce += config.SCHOOLS.iron.skill.damageReduce;
     }
     if (unit.buffAtkTimer > 0) {
       atk = Math.round(atk * config.SCHOOLS.wisdom.skill.atkMult);
     }
 
-    damageReduce = clamp(damageReduce, 0, config.COMBAT.maxDamageReduce);
+    const damageReduce = clamp(armorDamageReduce + skillDamageReduce, 0, config.COMBAT.maxDamageReduce);
 
     return {
       maxHp: maxHp,
@@ -369,6 +381,10 @@
       speed: speed,
       attackCooldown: attackCooldown,
       damageReduce: damageReduce,
+      armorDamageReduce: armorDamageReduce,
+      skillDamageReduce: skillDamageReduce,
+      armorPierce: armorPierce,
+      regenPerSec: regenPerSec,
       stunChance: stunChance,
       stunDuration: stunDuration
     };
@@ -511,16 +527,16 @@
         return a.id - b.id;
       });
 
-      // คัดกรองเฉพาะตัวที่มีสิทธิ์รับไอเทม (ห้ามลดขั้น baton->wood, ห้ามซื้อซ้ำ, ห้ามดื่มยาตอนเลือดเต็ม)
+      // คัดกรองเฉพาะตัวที่มีสิทธิ์รับไอเทมด้วยกฎอัปเกรดเทียร์ร่วม (newItem.tier > currentTier ห้ามลดขั้นหรือสลับ T3<->T3)
       const eligible = candidates.filter(function (u) {
-        if (item.id === 'wood') {
-          return u.weapon === null;
+        if (item.slotType === 'weapon') {
+          const curTier = u.weapon && config.SHOP_ITEMS[u.weapon] ? (config.SHOP_ITEMS[u.weapon].tier || 0) : 0;
+          return (item.tier || 0) > curTier;
         }
-        if (item.id === 'baton') {
-          return u.weapon !== 'baton';
-        }
-        if (item.id === 'jacket') {
-          return !u.hasJacket;
+        if (item.slotType === 'armor') {
+          const curArmorId = u.armor !== undefined ? u.armor : (u.hasJacket ? 'jacket' : null);
+          const curTier = curArmorId && config.SHOP_ITEMS[curArmorId] ? (config.SHOP_ITEMS[curArmorId].tier || 0) : 0;
+          return (item.tier || 0) > curTier;
         }
         if (item.id === 'shoes') {
           return !u.hasShoes;
@@ -546,12 +562,17 @@
         player.cash -= item.price;
         purchased++;
 
-        if (item.id === 'wood' || item.id === 'baton') {
+        if (item.slotType === 'weapon') {
           u.weapon = item.id;
-        } else if (item.id === 'jacket') {
+        } else if (item.slotType === 'armor') {
+          const curArmorId = u.armor !== undefined ? u.armor : (u.hasJacket ? 'jacket' : null);
+          const oldArmor = curArmorId ? config.SHOP_ITEMS[curArmorId] : null;
+          const oldBonus = oldArmor ? (oldArmor.maxHpBonus || 0) : 0;
+          const delta = (item.maxHpBonus || 0) - oldBonus;
+          u.armor = item.id;
           u.hasJacket = true;
-          u.maxHp += item.maxHpBonus;
-          u.hp = Math.min(u.maxHp, u.hp + item.maxHpBonus);
+          u.maxHp = config.UNITS[u.role].maxHp + (item.maxHpBonus || 0);
+          u.hp = Math.min(u.maxHp, u.hp + delta);
         } else if (item.id === 'shoes') {
           u.hasShoes = true;
         } else if (item.id === 'drink') {
@@ -870,7 +891,13 @@
 
     function performUnitAttack(attacker, attackerStats, target) {
       const targetStats = getUnitStats(next, target, config);
-      const damage = Math.max(1, Math.round(attackerStats.atk * (1 - targetStats.damageReduce)));
+      // เจาะเกราะ (เช่น ไม้เบสบอล 40%) ลดเฉพาะส่วนลดดาเมจจากเสื้อเกราะ ไม่ลดส่วนสกิล
+      const effectiveDR = clamp(
+        targetStats.armorDamageReduce * (1 - (attackerStats.armorPierce || 0)) + targetStats.skillDamageReduce,
+        0,
+        config.COMBAT.maxDamageReduce
+      );
+      const damage = Math.max(1, Math.round(attackerStats.atk * (1 - effectiveDR)));
       target.hp = Math.max(0, target.hp - damage);
       attacker.attackCooldown = attackerStats.attackCooldown;
       faceToward(attacker, target.x, target.y);
@@ -966,10 +993,15 @@
       if (u.buffDefTimer > 0) u.buffDefTimer = Math.max(0, u.buffDefTimer - stepDt);
       if (u.buffSpdTimer > 0) u.buffSpdTimer = Math.max(0, u.buffSpdTimer - stepDt);
 
+      const stats = getUnitStats(next, u, config);
+      // ฟื้นเลือดต่อเนื่องจากเกราะเคนโด้ (regenPerSec * dt) เฉพาะยูนิตที่ยังมีชีวิต
+      if (stats.regenPerSec > 0 && u.hp < u.maxHp) {
+        u.hp = Math.min(u.maxHp, u.hp + stats.regenPerSec * stepDt);
+      }
+
       // ติดสตันอยู่ หยุดเดินและหยุดตีชั่วคราว
       if (u.stunTimer > 0) continue;
 
-      const stats = getUnitStats(next, u, config);
       const order = u.order;
 
       // กรณีคำสั่ง move: เดินตรงสู่จุดหมาย ห้ามหยุดสู้ตาม Auto-Aggro (Review Focus 2)

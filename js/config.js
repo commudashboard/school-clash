@@ -59,10 +59,8 @@
         buildingAsset: 'school_red',
         studentAsset: 'student_red',
         leaderAsset: 'leader_red',
-        passiveDescription: 'ยูนิตทุกตัวเดินเร็ว +15%',
-        passive: {
-          moveSpeedMult: 1.15
-        },
+        passiveDescription: 'ทุกโรงเรียนเริ่มด้วยค่าพลังเดียวกัน',
+        passive: {},
         skill: {
           id: 'speedFury',
           name: 'พุ่งชนสายฟ้า',
@@ -86,10 +84,8 @@
         buildingAsset: 'school_blue',
         studentAsset: 'student_blue',
         leaderAsset: 'leader_blue',
-        passiveDescription: 'ยูนิตทุกตัวรับดาเมจเบาลง 15%',
-        passive: {
-          damageReduce: 0.15
-        },
+        passiveDescription: 'ทุกโรงเรียนเริ่มด้วยค่าพลังเดียวกัน',
+        passive: {},
         skill: {
           id: 'ironGuard',
           name: 'ตั้งการ์ดเหล็ก',
@@ -112,10 +108,8 @@
         buildingAsset: 'school_green',
         studentAsset: 'student_green',
         leaderAsset: 'leader_green',
-        passiveDescription: 'ผลิตนักเรียนอัตโนมัติไว +20%',
-        passive: {
-          spawnRateMult: 1.2
-        },
+        passiveDescription: 'ทุกโรงเรียนเริ่มด้วยค่าพลังเดียวกัน',
+        passive: {},
         skill: {
           id: 'rallyHeal',
           name: 'ปลุกใจ',
@@ -138,11 +132,8 @@
         buildingAsset: 'school_yellow',
         studentAsset: 'student_yellow',
         leaderAsset: 'leader_yellow',
-        passiveDescription: 'เงินรายได้และโบนัสตีศัตรู +25%',
-        passive: {
-          incomeMult: 1.25,
-          killBonusMult: 1.25
-        },
+        passiveDescription: 'ทุกโรงเรียนเริ่มด้วยค่าพลังเดียวกัน',
+        passive: {},
         skill: {
           id: 'battleCry',
           name: 'สั่งระดมพล',
@@ -155,7 +146,7 @@
       }
     },
 
-    // ค่าพลังพื้นฐานของยูนิตทั้ง 2 ประเภท
+    // ค่าพลังพื้นฐานของยูนิตทั้ง 2 ประเภท (เท่าเทียมกันทั้งหมดตอนเริ่มเกมและไม่มีอาวุธ/เกราะ)
     UNITS: {
       student: {
         role: 'student',
@@ -172,12 +163,12 @@
       leader: {
         role: 'leader',
         name: 'หัวโจก',
-        maxHp: 260,
-        atk: 22,
-        attackCooldown: 0.75,
-        range: 54,
-        speed: 125,
-        radius: 20,
+        maxHp: 100,
+        atk: 10,
+        attackCooldown: 0.85,
+        range: 46,
+        speed: 115,
+        radius: 16,
         killReward: 80,
         respawnTime: 20,
         startingCount: 1
@@ -233,10 +224,17 @@
       }
     },
 
-    // ลำดับไอเทมในแถบร้านค้า
+    // ลำดับไอเทมคีย์ลัด 1-6 บนแถบล่าง
     SHOP_ORDER: ['wood', 'baton', 'jacket', 'shoes', 'drink', 'recruit'],
 
-    // รายละเอียดไอเทมในร้านค้า (อาวุธ เกราะ รองเท้า ยา และจ้างคนเพิ่ม)
+    // หมวดหมู่ในหน้าต่างร้านค้า 3 แท็บ (ออกแบบโดย Codex)
+    SHOP_TABS: [
+      { id: 'weapons', label: '⚔️ ร้านอาวุธ', items: ['wood', 'baton', 'broom', 'baseballBat'] },
+      { id: 'armors', label: '🛡 ร้านเสื้อเกราะ', items: ['jacket', 'workCoat', 'kendoVest'] },
+      { id: 'extras', label: '🎒 ของเสริม', items: ['shoes', 'drink', 'recruit'] }
+    ],
+
+    // รายละเอียดไอเทมในร้านค้า (ร้านอาวุธ 4 ชิ้น 3 เทียร์ + ร้านเสื้อเกราะ 3 เทียร์ + ของเสริม 3 ชิ้น)
     SHOP_ITEMS: {
       wood: {
         id: 'wood',
@@ -247,8 +245,13 @@
         tier: 1,
         atkBonus: 6,
         rangeBonus: 8,
+        atkSpeedMult: 1,
+        armorPierce: 0,
+        stunChance: 0,
+        stunDuration: 0,
         hotkey: '1',
-        iconKey: 'weapon_wood'
+        iconKey: 'weapon_wood',
+        desc: 'ATK +6 · ระยะ +8'
       },
       baton: {
         id: 'baton',
@@ -259,10 +262,47 @@
         tier: 2,
         atkBonus: 13,
         rangeBonus: 12,
+        atkSpeedMult: 1,
+        armorPierce: 0,
         stunChance: 0.2,
         stunDuration: 0.8,
         hotkey: '2',
-        iconKey: 'weapon_baton'
+        iconKey: 'weapon_baton',
+        desc: 'ATK +13 · ระยะ +12 · สตัน 20%'
+      },
+      broom: {
+        id: 'broom',
+        name: 'ไม้กวาดด้ามยาว',
+        shortName: 'ไม้กวาด',
+        price: 190,
+        slotType: 'weapon',
+        tier: 3,
+        atkBonus: 12,
+        rangeBonus: 38,
+        atkSpeedMult: 1.15,
+        armorPierce: 0,
+        stunChance: 0,
+        stunDuration: 0,
+        hotkey: '',
+        iconKey: 'weapon_broom',
+        desc: 'ATK +12 · ระยะ +38 · ตีไว +15%'
+      },
+      baseballBat: {
+        id: 'baseballBat',
+        name: 'ไม้เบสบอลชมรม',
+        shortName: 'ไม้เบสบอล',
+        price: 200,
+        slotType: 'weapon',
+        tier: 3,
+        atkBonus: 18,
+        rangeBonus: 14,
+        atkSpeedMult: 1,
+        armorPierce: 0.4,
+        stunChance: 0,
+        stunDuration: 0,
+        hotkey: '',
+        iconKey: 'weapon_baseballBat',
+        desc: 'ATK +18 · ระยะ +14 · เจาะเกราะ 40%'
       },
       jacket: {
         id: 'jacket',
@@ -270,10 +310,41 @@
         shortName: 'เกราะ',
         price: 90,
         slotType: 'armor',
+        tier: 1,
         maxHpBonus: 45,
         damageReduce: 0.15,
+        regenPerSec: 0,
         hotkey: '3',
-        iconKey: 'icon_jacket'
+        iconKey: 'icon_jacket',
+        desc: 'HP +45 · ลดดาเมจ 15%'
+      },
+      workCoat: {
+        id: 'workCoat',
+        name: 'เสื้อช็อปบุซับ',
+        shortName: 'เสื้อช็อป',
+        price: 155,
+        slotType: 'armor',
+        tier: 2,
+        maxHpBonus: 70,
+        damageReduce: 0.2,
+        regenPerSec: 0,
+        hotkey: '',
+        iconKey: 'icon_workCoat',
+        desc: 'HP +70 · ลดดาเมจ 20%'
+      },
+      kendoVest: {
+        id: 'kendoVest',
+        name: 'เกราะอกเคนโด้',
+        shortName: 'เคนโด้',
+        price: 230,
+        slotType: 'armor',
+        tier: 3,
+        maxHpBonus: 95,
+        damageReduce: 0.25,
+        regenPerSec: 1,
+        hotkey: '',
+        iconKey: 'icon_kendoVest',
+        desc: 'HP +95 · ลดดาเมจ 25% · ฟื้น +1/วิ'
       },
       shoes: {
         id: 'shoes',
@@ -283,7 +354,8 @@
         slotType: 'boots',
         speedMult: 1.25,
         hotkey: '4',
-        iconKey: 'icon_shoes'
+        iconKey: 'icon_shoes',
+        desc: 'เดินเร็ว +25%'
       },
       drink: {
         id: 'drink',
@@ -293,7 +365,8 @@
         slotType: 'consumable',
         healAmount: 60,
         hotkey: '5',
-        iconKey: 'icon_drink'
+        iconKey: 'icon_drink',
+        desc: 'ฟื้นเลือด +60 HP ทันที'
       },
       recruit: {
         id: 'recruit',
@@ -302,7 +375,8 @@
         price: 60,
         slotType: 'recruit',
         hotkey: '6',
-        iconKey: 'student_red'
+        iconKey: 'student_red',
+        desc: 'สร้างนักเรียนใหม่ +1 คน'
       }
     },
 
