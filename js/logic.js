@@ -206,7 +206,7 @@
       tick: 0,
       timeLeft: config.MATCH_DURATION,
       elapsed: 0,
-      rngState: seed || 123456,
+      rngState: seed,
       nextUnitId: 1,
       mapId: mapData.id || 'map01',
       players: players,
@@ -257,6 +257,53 @@
       }
     }
     return count;
+  }
+
+  // นับจำนวนประชากรรวมช่องจองของหัวโจกที่กำลังรอเกิดใหม่ เพื่อกันเกิดเกิน Pop Cap
+  function getReservedPopCount(state, slot) {
+    const aliveCount = getUnitCount(state, slot);
+    const p = state.players[slot];
+    if (!p || !p.alive || p.leaderRespawnTimer <= 0) {
+      return aliveCount;
+    }
+    const hasLeader = state.units.some(function (u) {
+      return u.owner === slot && u.role === 'leader' && u.hp > 0;
+    });
+    return hasLeader ? aliveCount : aliveCount + 1;
+  }
+
+  // เลื่อนจุดหมายที่ตกลงกลางฐานอาคารออกมาที่ขอบวง 75px ด้านที่ยูนิตเดินเข้า เพื่อไม่ให้ยูนิตค้างสถานะ move
+  function projectOutsideBuildings(tx, ty, fromX, fromY, zones, config) {
+    let rx = tx;
+    let ry = ty;
+    const minClear = config.COMBAT.buildingPushoutRadius + 6;
+    const margin = config.WORLD_MARGIN;
+    const maxCoord = config.WORLD_SIZE - config.WORLD_MARGIN;
+
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (z.type === 'center') continue;
+      const dx = rx - z.x;
+      const dy = ry - z.y;
+      const d = Math.hypot(dx, dy);
+      if (d < minClear) {
+        let ux;
+        let uy;
+        if (d > 1e-4) {
+          ux = dx / d;
+          uy = dy / d;
+        } else {
+          const approachX = fromX - z.x;
+          const approachY = fromY - z.y;
+          const ad = Math.hypot(approachX, approachY);
+          ux = ad > 1e-4 ? approachX / ad : 0;
+          uy = ad > 1e-4 ? approachY / ad : 1;
+        }
+        rx = clamp(z.x + ux * minClear, margin, maxCoord);
+        ry = clamp(z.y + uy * minClear, margin, maxCoord);
+      }
+    }
+    return { x: rx, y: ry };
   }
 
   // คำนวณค่าพลังจริงของยูนิต (รวมความสามารถโรงเรียน + อาวุธ/เกราะ/รองเท้า + บัฟสกิลหัวโจก)
@@ -343,12 +390,13 @@
 
     if (cmd.type === 'move' || cmd.type === 'attackMove') {
       const idSet = new Set(Array.isArray(cmd.unitIds) ? cmd.unitIds : []);
-      const tx = clamp(Number(cmd.tx) || 0, margin, maxCoord);
-      const ty = clamp(Number(cmd.ty) || 0, margin, maxCoord);
+      const rawTx = clamp(Number(cmd.tx) || 0, margin, maxCoord);
+      const rawTy = clamp(Number(cmd.ty) || 0, margin, maxCoord);
       for (let i = 0; i < next.units.length; i++) {
         const u = next.units[i];
         if (u.owner === cmd.slot && idSet.has(u.id)) {
-          u.order = { type: cmd.type, tx: tx, ty: ty, targetId: null };
+          const proj = projectOutsideBuildings(rawTx, rawTy, u.x, u.y, next.zones, config);
+          u.order = { type: cmd.type, tx: proj.x, ty: proj.y, targetId: null };
         }
       }
       return next;
@@ -395,9 +443,9 @@
         return next;
       }
 
-      // เคสจ้างลูกน้องเพิ่ม (recruit)
+      // เคสจ้างลูกน้องเพิ่ม (recruit) — นับรวมช่องจองหัวโจกที่กำลังเกิดใหม่
       if (item.id === 'recruit') {
-        const currentPop = getUnitCount(next, cmd.slot);
+        const currentPop = getReservedPopCount(next, cmd.slot);
         const popCap = getPopCap(next, cmd.slot, mapData, config);
         if (currentPop >= popCap) {
           next.events.push({ type: 'shopDenied', slot: cmd.slot, itemId: 'recruit', reason: 'popCapFull' });
@@ -728,7 +776,7 @@
 
       // ผลิตนักเรียนอัตโนมัติทุก 9 วิ (เร่งด้วย Passive โรงเรียนดอกไม้ +20% และโซนเศรษฐกิจ +15%/แห่ง)
       const popCap = getPopCap(next, slot, mapData, config);
-      const unitCount = getUnitCount(next, slot);
+      const unitCount = getReservedPopCount(next, slot);
       const spawnInterval = config.ZONES.school.spawnInterval;
       if (unitCount < popCap) {
         const passiveSpawn = schoolCfg.passive && schoolCfg.passive.spawnRateMult ? schoolCfg.passive.spawnRateMult : 1;
@@ -769,6 +817,25 @@
     const arrivalSq = config.COMBAT.arrivalRadius * config.COMBAT.arrivalRadius;
     const schoolHitRadius = config.COMBAT.schoolAttackRadius;
     const newlyKilledIds = new Set();
+    const eliminatedSlots = new Set();
+    const destroyedZoneIds = new Set();
+
+    function markOwnerEliminated(ownerSlot, zone) {
+      if (ownerSlot === null || !next.players[ownerSlot] || !next.players[ownerSlot].alive) {
+        return;
+      }
+      next.players[ownerSlot].alive = false;
+      next.players[ownerSlot].leaderRespawnTimer = 0;
+      eliminatedSlots.add(ownerSlot);
+      destroyedZoneIds.add(zone.id);
+      next.events.push({
+        type: 'eliminated',
+        slot: ownerSlot,
+        zoneId: zone.id,
+        x: zone.x,
+        y: zone.y
+      });
+    }
 
     function findNearestEnemyUnit(u) {
       let best = null;
@@ -776,6 +843,7 @@
       for (let j = 0; j < next.units.length; j++) {
         const other = next.units[j];
         if (other.owner === u.owner || other.hp <= 0) continue;
+        if (!next.players[other.owner] || !next.players[other.owner].alive) continue;
         const d2 = distSq(u.x, u.y, other.x, other.y);
         if (d2 <= bestDSq) {
           bestDSq = d2;
@@ -841,7 +909,7 @@
         const victimPlayer = next.players[target.owner];
         const killerSchool = config.SCHOOLS[killerPlayer.school];
         const killMult = killerSchool.passive && killerSchool.passive.killBonusMult ? killerSchool.passive.killBonusMult : 1;
-        const reward = Math.round(config.UNITS[target.role].killReward * killMult);
+        const reward = config.UNITS[target.role].killReward * killMult;
         killerPlayer.kills += 1;
         killerPlayer.cash += reward;
 
@@ -881,11 +949,16 @@
         x: zone.x,
         y: zone.y
       });
+
+      // ถ้าฐานโรงเรียน HP เหลือ 0 ให้ตัดสิทธิ์ฝ่ายนั้นทันทีใน tick นี้ ห้ามตีสวนเปลี่ยนผู้ชนะ
+      if (zone.hp <= 0 && zone.type === 'school' && zone.owner !== null) {
+        markOwnerEliminated(zone.owner, zone);
+      }
     }
 
     for (let i = 0; i < next.units.length; i++) {
       const u = next.units[i];
-      if (u.hp <= 0) continue;
+      if (u.hp <= 0 || !next.players[u.owner] || !next.players[u.owner].alive) continue;
 
       if (u.attackCooldown > 0) u.attackCooldown = Math.max(0, u.attackCooldown - stepDt);
       if (u.stunTimer > 0) u.stunTimer = Math.max(0, u.stunTimer - stepDt);
@@ -912,7 +985,7 @@
       // กรณีสั่งรุมตียูนิตเฉพาะตัว
       if (order.type === 'attackUnit') {
         const target = unitById.get(order.targetId);
-        if (!target || target.hp <= 0 || target.owner === u.owner) {
+        if (!target || target.hp <= 0 || target.owner === u.owner || !next.players[target.owner] || !next.players[target.owner].alive) {
           u.order = { type: 'idle', tx: u.x, ty: u.y, targetId: null };
         } else {
           const targetRadius = config.UNITS[target.role].radius;
@@ -998,26 +1071,11 @@
       }
     }
 
-    // 4. ตรวจฐานโรงเรียนแตก (Review Focus 3)
-    const eliminatedSlots = new Set();
-    const destroyedZoneIds = new Set();
+    // 4. ตรวจฐานโรงเรียนแตก (Review Focus 3 — รวมทั้งที่ถูกตีแตกในลูปหรือค่าตั้งต้น HP <= 0)
     for (let i = 0; i < next.zones.length; i++) {
       const z = next.zones[i];
       if (z.type === 'school' && z.hp <= 0 && z.owner !== null) {
-        const ownerSlot = z.owner;
-        if (next.players[ownerSlot] && next.players[ownerSlot].alive) {
-          next.players[ownerSlot].alive = false;
-          next.players[ownerSlot].leaderRespawnTimer = 0;
-          eliminatedSlots.add(ownerSlot);
-          destroyedZoneIds.add(z.id);
-          next.events.push({
-            type: 'eliminated',
-            slot: ownerSlot,
-            zoneId: z.id,
-            x: z.x,
-            y: z.y
-          });
-        }
+        markOwnerEliminated(z.owner, z);
       }
     }
 
@@ -1167,7 +1225,7 @@
           } else {
             z.captureOwner = captor;
             z.captureProgress = Math.min(1, z.captureProgress + delta);
-            if (z.captureProgress >= 1) {
+            if (z.captureProgress >= 1 - 1e-9) {
               const prevOwner = z.owner;
               z.owner = captor;
               z.captureOwner = null;
@@ -1259,6 +1317,7 @@
 
   const GameLogic = {
     nextRandom: nextRandom,
+    cloneState: cloneState,
     createInitialState: createInitialState,
     getPopCap: getPopCap,
     getUnitCount: getUnitCount,
