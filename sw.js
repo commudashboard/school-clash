@@ -1,6 +1,6 @@
 // Service Worker สำหรับ PWA เกม ศึกโรงเรียน (School Clash + 3D Action RPG)
 // ใช้ Network-First สำหรับโค้ดเกม และ Cache-First สำหรับไฟล์ภาพ PNG ภายในโปรเจกต์
-const CACHE_NAME = 'school-clash-v3';
+const CACHE_NAME = 'school-clash-v3-cloud-1';
 
 const PRECACHE_URLS = [
   './',
@@ -26,6 +26,7 @@ const PRECACHE_URLS = [
   './js/rpg/rpg-maps.js',
   './js/rpg/rpg-logic.js',
   './js/rpg/rpg-save.js',
+  './js/rpg/rpg-cloud.js',
   './js/rpg/rpg-renderer.js',
   './js/rpg/rpg-hud.js',
   './js/rpg/rpg-main.js',

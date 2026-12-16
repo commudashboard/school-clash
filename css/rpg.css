@@ -520,6 +520,11 @@ html, body {
 
 .dock-btn:hover { border-color: var(--ran-gold); color: #fde68a; }
 
+#cloud-status { margin: 5px 0 10px; font-size: 14px; overflow-wrap: anywhere; }
+#cloud-sync[hidden] { display: none; }
+#cloud-options:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; }
+#cloud-options button, #cloud-sync { min-height: 40px; }
+
 .dock-btn.highlight {
   border-color: var(--ran-active);
   background: linear-gradient(180deg, #5e441d 0%, #261b0c 100%);

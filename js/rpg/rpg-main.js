@@ -47,8 +47,10 @@
     const renderer = RENDERER.createRenderer(canvasWrap, labelsEl);
     renderer.preAimCamera(state.player.x, state.player.z, state.zoneId === 'training_yard' ? 0 : -0.16);
 
+    let cloud;
     function saveNow() {
-      SAVE.save(LOGIC.extractSaveSnapshot(state));
+      const snapshot = LOGIC.extractSaveSnapshot(state);
+      return cloud ? cloud.save(snapshot) : SAVE.save(snapshot);
     }
 
     const hud = HUD.createHud({
@@ -73,6 +75,58 @@
         saveNow();
       }
     });
+
+    const syncButton = document.getElementById('cloud-sync');
+    const options = document.getElementById('cloud-options');
+    const statusText = document.getElementById('cloud-status');
+    function showCloudStatus(code, remote) {
+      const messages = {
+        checking: 'กำลังซิงก์… เล่นต่อได้ระหว่างรอ',
+        synced: 'สำรองล่าสุดแล้ว • บัญชีผู้เยี่ยมชมของเบราว์เซอร์นี้',
+        pending: 'มีความคืบหน้าใหม่ รอซิงก์รอบถัดไป',
+        offline: 'ซิงก์ไม่ได้ เซฟยังอยู่ในเครื่อง ลองอีกครั้งเมื่อออนไลน์',
+        invalid: 'รูปแบบเซฟไม่รองรับ หยุดซิงก์เพื่อรักษาเซฟเดิม',
+        storage: 'บันทึกในเครื่องไม่ได้ โปรดตรวจพื้นที่จัดเก็บ',
+        stale: 'อีกแท็บเปลี่ยนเซฟแล้ว หยุดบันทึกในแท็บนี้ กรุณาโหลดหน้าใหม่',
+        account: 'บัญชีเปลี่ยนแล้ว หยุดบันทึกเพื่อป้องกันการเขียนข้ามบัญชี'
+      };
+      if (code === 'restored') {
+        root.location.reload();
+        return;
+      }
+      const conflict = code === 'conflict';
+      options.hidden = !conflict;
+      syncButton.hidden = conflict || code === 'stale' || code === 'account';
+      syncButton.disabled = code === 'checking';
+      syncButton.textContent = code === 'checking' ? 'กำลังซิงก์…' : 'ซิงก์อีกครั้ง';
+      statusText.textContent = conflict
+        ? 'เซฟต่างกัน • เครื่องนี้ ' + state.player.name + ' Lv.' + state.player.level +
+          ' • คลาวด์ ' + remote.name + ' Lv.' + remote.level + ' เลือกเซฟที่จะเก็บไว้'
+        : messages[code];
+      if (['conflict', 'account', 'stale', 'storage', 'invalid'].includes(code)) {
+        hud.showToast(conflict ? 'เซฟต่างกัน เปิดวิธีเล่น / เซฟ เพื่อเลือก' : messages[code]);
+      }
+    }
+    try {
+      cloud = root.SchoolClashRpgCloud.createSync(root.localStorage,
+        root.SchoolClashRpgCloud.connectFirebase, showCloudStatus);
+    } catch (_) {
+      showCloudStatus('storage');
+      syncButton.disabled = true;
+    }
+    if (cloud) {
+      syncButton.addEventListener('click', function () {
+        if (saveNow()) cloud.sync();
+      });
+      document.getElementById('cloud-local').addEventListener('click', function () {
+        if (root.confirm('เขียนเซฟจากเครื่องนี้ทับเซฟคลาวด์หรือไม่?') && saveNow()) cloud.sync('local');
+      });
+      document.getElementById('cloud-restore').addEventListener('click', function () {
+        if (root.confirm('ใช้เซฟคลาวด์แทนข้อมูลในเครื่องแล้วโหลดเกมใหม่หรือไม่?')) cloud.sync('cloud');
+      });
+      if (cloud.enabled) cloud.sync();
+      root.addEventListener('pagehide', saveNow);
+    }
 
     let isTouchMode = ('ontouchstart' in window && navigator.maxTouchPoints > 0) || window.innerWidth <= 880;
     function applyTouchMode() {

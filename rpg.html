@@ -189,7 +189,7 @@
         ตีบวก (U)
       </button>
       <button id="btn-open-help" type="button" class="dock-btn">
-        วิธีเล่น
+        วิธีเล่น / เซฟ
       </button>
     </div>
   </div>
@@ -239,6 +239,15 @@
         <span class="modal-title">คู่มือ ศึกโรงเรียน 3D (RAN-Style RPG)</span>
         <button type="button" class="modal-close" data-close-modal>✕ ปิด</button>
       </div>
+      <section class="upgrade-card" aria-label="เซฟตัวละคร">
+        <strong>เซฟตัวละคร</strong>
+        <p id="cloud-status" role="status">เซฟในเครื่อง • เปิดซิงก์เพื่อสำรองอัตโนมัติกับบัญชีผู้เยี่ยมชมของเบราว์เซอร์นี้</p>
+        <button id="cloud-sync" class="dock-btn" type="button">เปิดซิงก์คลาวด์</button>
+        <div id="cloud-options" hidden>
+          <button id="cloud-local" class="modal-close" type="button">ใช้เซฟเครื่องนี้แทนคลาวด์</button>
+          <button id="cloud-restore" class="modal-close" type="button">โหลดคลาวด์แทนเซฟในเครื่อง</button>
+        </div>
+      </section>
       <div style="font-size:13px;line-height:1.65;color:#dbe5f2;">
         <p style="margin-top:0;"><strong>บนคอมพิวเตอร์ (PC):</strong><br/>
           • <strong>W A S D / ลูกศร</strong>: เดินรอบฉาก 3D<br/>
@@ -262,6 +271,8 @@
   <script src="./js/rpg/rpg-maps.js"></script>
   <script src="./js/rpg/rpg-logic.js"></script>
   <script src="./js/rpg/rpg-save.js"></script>
+  <script src="./js/firebase-config.js"></script>
+  <script src="./js/rpg/rpg-cloud.js"></script>
   <script src="./js/rpg/rpg-renderer.js"></script>
   <script src="./js/rpg/rpg-hud.js"></script>
   <script src="./js/rpg/rpg-main.js"></script>

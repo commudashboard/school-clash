@@ -2,6 +2,42 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "rpgUsers": {
+      "$uid": {
+        ".read": "auth !== null && auth.uid === $uid",
+        ".write": "auth !== null && auth.uid === $uid && newData.exists() && ((!data.exists() && newData.child('revision').val() === 1) || (data.exists() && newData.child('revision').val() === data.child('revision').val() + 1))",
+        ".validate": "newData.hasChildren(['revision', 'character'])",
+        "revision": { ".validate": "newData.isNumber() && newData.val() <= 9007199254740991" },
+        "character": {
+          ".validate": "newData.hasChildren(['version','zoneId','name','level','xp','statPoints','stats','weaponId','armorId','ownedArmors','upgrades','pity','gold','upgradeStones','hpPotions','mpPotions','kills']) && (newData.child('armorId').val() === newData.child('ownedArmors/0').val() || newData.child('armorId').val() === newData.child('ownedArmors/1').val() || newData.child('armorId').val() === newData.child('ownedArmors/2').val())",
+          "version": { ".validate": "newData.val() === 1" },
+          "zoneId": { ".validate": "newData.isString() && newData.val().matches(/^(training_yard|classroom_2_1|hallway_2f)$/)" },
+          "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 16" },
+          "level": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 30" },
+          "weaponId": { ".validate": "newData.isString() && newData.val().matches(/^(fist|sword|spear)$/)" },
+          "armorId": { ".validate": "newData.isString()" },
+          "ownedArmors": {
+            ".validate": "newData.child('0').val() === 'uniform_std' && (!newData.hasChild('2') || (newData.hasChild('1') && newData.child('1').val() !== newData.child('2').val()))",
+            "0": { ".validate": "newData.val() === 'uniform_std'" },
+            "$index": { ".validate": "($index === '1' || $index === '2') && (newData.val() === 'jacket_shop' || newData.val() === 'kendo_elite')" }
+          },
+          "stats": {
+            ".validate": "newData.hasChildren(['str','dex','vit','int'])",
+            "$stat": { ".validate": "$stat.matches(/^(str|dex|vit|int)$/) && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 100" }
+          },
+          "upgrades": {
+            ".validate": "newData.hasChildren(['fist','sword','spear'])",
+            "$weapon": { ".validate": "$weapon.matches(/^(fist|sword|spear)$/) && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 9" }
+          },
+          "pity": {
+            ".validate": "newData.hasChildren(['fist','sword','spear'])",
+            "$weapon": { ".validate": "$weapon.matches(/^(fist|sword|spear)$/) && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 100" }
+          },
+          "$counter": { ".validate": "$counter.matches(/^(xp|statPoints|gold|upgradeStones|hpPotions|mpPotions|kills|hp|mp)$/) && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 9007199254740991" }
+        },
+        "$other": { ".validate": false }
+      }
+    },
     "rooms": {
       "$code": {
         ".write": "auth !== null && !newData.exists() && data.child('meta/createdAt').isNumber() && data.child('meta/createdAt').val() < now - 7200000",
