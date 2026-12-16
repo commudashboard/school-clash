@@ -162,13 +162,24 @@
         });
       }.bind(this), '18px');
 
-      this.makeButton(cx - 140, 560, 250, 46, '📖 วิธีเล่น & คีย์ลัด', 0x334155, function () {
+      this.makeButton(cx - 270, 558, 244, 48, '📖 วิธีเล่น & คีย์ลัด', 0x334155, function () {
         playSfx('click');
         this.hideDomDock();
         this.howToContainer.setVisible(true);
-      }.bind(this), '16px');
+      }.bind(this), '15px');
 
-      this.makeButton(cx + 140, 560, 250, 46, '⚡ เล่นด่วนทันที (สายฟ้า)', 0x16a34a, function () {
+      const rpgBtn = this.makeButton(cx, 558, 272, 52, '🔥 ผจญภัย 3D (RPG · ใหม่!)', 0x7c3aed, function () {
+        this.syncNameFromDom();
+        this.savePlayerName(this.playerName);
+        playSfx('click');
+        this.hideDomDock();
+        if (root.location) {
+          root.location.href = './rpg.html';
+        }
+      }.bind(this), '16px');
+      rpgBtn.bg.setStrokeStyle(2.5, 0xfacc15, 1);
+
+      this.makeButton(cx + 270, 558, 244, 48, '⚡ เล่นด่วน RTS (สายฟ้า)', 0x16a34a, function () {
         this.syncNameFromDom();
         playSfx('click');
         this.hideDomDock();
@@ -179,7 +190,7 @@
           botLevel: this.botLevel,
           mapId: 'map01'
         });
-      }.bind(this), '16px');
+      }.bind(this), '15px');
 
       // แถบสถานะล่างสุด
       const onlineReady = !!(root.SchoolClashFirebaseConfig && root.SchoolClashFirebaseConfig.isConfigured());
