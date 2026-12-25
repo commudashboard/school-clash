@@ -1,216 +1,412 @@
-// จุดเริ่มต้นหลักของ RAN Academy: Overdrive
-// เชื่อม ThreeArena (Three.js 3D RAN-Style) + Pure GameLogic + HudOverlay + CutInOverlay + WebAudio SFX
+// จุดเริ่มต้นหลักของ "คืนคลื่นซ้อน" (Night Frequency — 3D Action RPG Phase 1)
+// เชื่อม Pure Fixed-Timestep Simulation (src/nf) + Three.js 3D World (src/nf-render) + Thai UI (src/nf-ui) + WebAudio SFX
 
-import './styles/main.css';
+import './nf-ui/nf.css';
 import { sfx } from './audio/sfx';
 import {
-  createEmptyInput,
-  createInitialState,
-  finishShop,
-  pickDraftCard,
-  selectNextNode,
-  startRun,
-  stepGame,
-  upgradeDeckCard
-} from './game/logic';
-import type { GameEvent, GameState } from './game/types';
-import { ThreeArena } from './render/ThreeArena';
-import { CutInOverlay } from './ui/CutInOverlay';
-import { HudOverlay } from './ui/HudOverlay';
+  hasLocalSave,
+  loadWorldFromLocalStorage,
+  saveWorldToLocalStorage
+} from './nf/save';
+import type { WorldCommand, WorldEvent, WorldState } from './nf/types';
+import { applyCommand, createWorldState, stepWorldFrame } from './nf/world';
+import { NfSceneRenderer } from './nf-render/NfScene';
+import { NfHud } from './nf-ui/NfHud';
+import { NfPanels } from './nf-ui/NfPanels';
 
 declare global {
   interface Window {
-    __overdriveDebug?: {
-      getState: () => GameState;
-      fillOverdrive: () => void;
-      clearWave: () => void;
-      jumpToBoss: () => void;
+    __nfDebug?: {
+      getState: () => WorldState;
+      dispatch: (cmd: WorldCommand) => void;
+      teleport: (x: number, z: number) => void;
+      openPanel: (p: 'create' | 'inventory' | 'skills' | 'map' | null) => void;
     };
   }
 }
 
-function playEventsSfx(events: readonly GameEvent[]): void {
+function playWorldEvents(events: readonly WorldEvent[], hud: NfHud, panels: NfPanels, state: WorldState): boolean {
+  let shouldAutoSave = false;
+
   for (const ev of events) {
     switch (ev.type) {
-      case 'slash':
-        sfx.play(ev.step === 3 ? 'slash3' : ev.step === 2 ? 'slash2' : 'slash1');
+      case 'attackStart':
+        sfx.play(ev.heavy ? 'slash3' : ev.animKey === 'baton_r' ? 'slash2' : 'slash1');
         break;
-      case 'dash':
-        sfx.play('dash');
+      case 'attackWhiff':
+        sfx.play('whiff');
         break;
       case 'hit':
-        sfx.play('punch');
+        if (ev.blockedFront || ev.material === 'metal') sfx.play('hitMetal');
+        else if (ev.heavy) sfx.play('hitHeavy');
+        else sfx.play('hitFlesh');
         break;
-      case 'enemyKo':
-        sfx.play('ko');
+      case 'interrupt':
+        sfx.play('interrupt');
         break;
       case 'playerHurt':
         sfx.play('hurt');
         break;
-      case 'shieldBlock':
-        sfx.play('shield');
+      case 'dash':
+        sfx.play('dash');
         break;
-      case 'cardPlayed':
-        sfx.play('card');
+      case 'traceArmed':
+        sfx.play('traceArm');
         break;
-      case 'cardDenied':
-        sfx.play('denied');
+      case 'traceFired':
+        sfx.play('traceFire');
         break;
-      case 'chainLightning':
-      case 'thunderStep':
-        sfx.play('lightning');
+      case 'enemyKo':
+        sfx.play('ko');
+        shouldAutoSave = true;
         break;
-      case 'cyclone':
-        sfx.play('cyclone');
+      case 'lootPickup':
+        sfx.play('pickup');
+        hud.pushToast(`เก็บ ${ev.nameTh}${ev.qty > 1 ? ` ×${ev.qty}` : ''}`);
+        shouldAutoSave = true;
         break;
-      case 'blazeArc':
-        sfx.play('blaze');
+      case 'levelUp':
+        sfx.play('levelUp');
+        hud.pushToast(`🎉 เลเวลอัป LV ${ev.level}! กด [K] อัปแต้มสถานะ`);
+        shouldAutoSave = true;
         break;
-      case 'cutInStart':
-        sfx.play('cutin');
+      case 'breakerFlipped':
+        sfx.play('breaker');
+        shouldAutoSave = true;
         break;
-      case 'overdriveBlast':
-        sfx.play('overdrive');
+      case 'bossPhase2':
+        sfx.play('radioChime');
+        hud.showRadio('⚠️ นายสถานีเปิดลำโพงสองมุมสนาม! คลื่นโจมตีจะเล่นซ้ำหลัง 2 วิ — หลบสองรอบหรือทุบลำโพง!');
         break;
-      case 'telegraphStart':
-        sfx.play('telegraph');
+      case 'bossRailBlast':
+        sfx.play('bossRail');
         break;
-      case 'heal':
-        sfx.play('heal');
+      case 'speakerBroken':
+        sfx.play('speakerBreak');
+        hud.pushToast('ทำลายลำโพงมุมสนามแล้ว!');
         break;
-      case 'victory':
-        sfx.play('victory');
+      case 'questAdvance':
+        sfx.play('radioChime');
+        hud.pushToast(ev.toastTh);
+        shouldAutoSave = true;
         break;
-      case 'defeat':
+      case 'playerRespawn':
         sfx.play('defeat');
+        shouldAutoSave = true;
+        break;
+      case 'radioAnnouncement':
+        sfx.play('radioChime');
+        hud.showRadio(ev.textTh);
+        break;
+      case 'toast':
+        hud.pushToast(ev.textTh);
+        break;
+      case 'dialogue':
+        sfx.play('click');
+        panels.showDialogue(ev.dialogue, state);
         break;
       default:
         break;
     }
   }
+  return shouldAutoSave;
 }
 
 async function bootstrap(): Promise<void> {
-  const pixiRoot = document.getElementById('pixi-root');
+  const canvasRoot = document.getElementById('canvas-root');
   const hudRoot = document.getElementById('hud-root');
-  const cutinRoot = document.getElementById('cutin-root');
-  const modalRoot = document.getElementById('modal-root');
+  const panelRoot = document.getElementById('panel-root');
 
-  if (!pixiRoot || !hudRoot || !cutinRoot || !modalRoot) {
-    throw new Error('ไม่พบ mount element หลักของเกมใน index.html');
+  if (!canvasRoot || !hudRoot || !panelRoot) {
+    throw new Error('ไม่พบ mount element ใน index.html');
   }
 
-  const state = createInitialState(20261225);
-
-  // แสดงหน้าจอโหลดสั้นๆ ระหว่างโหลดโมเดลตัวละครและอาวุธ 3D (.glb)
-  modalRoot.innerHTML = `
-    <div class="modal-backdrop" style="pointer-events:auto;">
-      <div class="title-card" style="max-width:460px;text-align:center;">
-        <div class="title-badge">⚡ THREE.JS 3D ENGINE</div>
-        <h2 style="margin:12px 0 6px;font-size:24px;color:#f8fafc;">กำลังโหลดโมเดล 3D สถาบัน RAN...</h2>
-        <p style="margin:0;color:#94a3b8;font-size:14px;">เตรียมตัวละคร 3D, แอนิเมชันต่อสู้ 22 ท่า และอาวุธ +9</p>
-      </div>
+  panelRoot.innerHTML = `
+    <div class="nf-dialogue-box" style="bottom:auto;top:50%;transform:translate(-50%,-50%);text-align:center;">
+      <div class="nf-dlg-speaker">📻 คืนคลื่นซ้อน · 22.17 น.</div>
+      <div class="nf-dlg-role">กำลังโหลดโลก 3D เมืองท่าศิลาเวหา และชุดเปลี่ยนโมเดลตัวละคร...</div>
     </div>
   `;
 
-  const arena = new ThreeArena();
+  const state = createWorldState({ name: 'กานต์' });
+  const renderer = new NfSceneRenderer(canvasRoot);
   try {
-    await arena.init(pixiRoot);
+    await renderer.init(state);
   } catch (err) {
-    modalRoot.innerHTML = `
-      <div class="modal-backdrop" style="pointer-events:auto;">
-        <div class="title-card" style="max-width:520px;text-align:center;">
-          <div class="title-badge">⚠️ LOAD ERROR</div>
-          <h2 style="margin:12px 0 8px;font-size:22px;color:#fb7185;">ไม่สามารถโหลดโมเดล 3D ได้</h2>
-          <p id="load-error-msg" style="margin:0;color:#cbd5e1;font-size:14px;"></p>
-        </div>
+    panelRoot.innerHTML = `
+      <div class="nf-dialogue-box" style="bottom:auto;top:50%;transform:translate(-50%,-50%);text-align:center;">
+        <div class="nf-dlg-speaker">⚠️ ไม่สามารถโหลดฉาก 3D ได้</div>
+        <p class="nf-dlg-line" id="nf-err-msg"></p>
       </div>
     `;
-    const msgEl = modalRoot.querySelector('#load-error-msg');
-    if (msgEl) msgEl.textContent = err instanceof Error ? err.message : String(err);
+    const el = panelRoot.querySelector('#nf-err-msg');
+    if (el) el.textContent = err instanceof Error ? err.message : String(err);
     throw err;
   }
-  modalRoot.innerHTML = '';
 
-  const cutIn = new CutInOverlay(cutinRoot);
-
-  // สถานะอินพุตคีย์บอร์ดและเมาส์
+  let started = false;
+  const queuedCommands: WorldCommand[] = [];
   const keys = new Set<string>();
-  const input = createEmptyInput();
-  let queuedCardSlot: number | null = null;
-  let queuedOverdrive = false;
-  let queuedDash = false;
-  let queuedAttack = false;
-  let mouseHeld = false;
+  let cursorAimAngle = state.player.facingAngle;
+  let middleDragging = false;
+  let lastDragX = 0;
 
-  const hud = new HudOverlay(
+  const panels = new NfPanels(panelRoot, {
+    onStartNewGame: () => {
+      sfx.unlock();
+      sfx.play('radioChime');
+      started = true;
+      panels.openPanel(null, state, false);
+      hud.setVisible(true);
+      renderer.cameraCtrl.inspectionMode = false;
+      saveWorldToLocalStorage(state);
+    },
+    onLoadSavedGame: () => {
+      sfx.unlock();
+      sfx.play('click');
+      if (loadWorldFromLocalStorage(state)) {
+        started = true;
+        panels.openPanel(null, state, false);
+        hud.setVisible(true);
+        renderer.cameraCtrl.inspectionMode = false;
+        hud.pushToast(`โหลดเซฟของ “${state.player.name}” (LV ${state.player.level}) เรียบร้อย!`);
+      }
+    },
+    onUpdateAppearance: (name, appearance) => {
+      applyCommand(state, { type: 'updateAppearance', name, appearance });
+    },
+    onEquipItem: (itemId) => {
+      sfx.unlock();
+      sfx.play('equip');
+      applyCommand(state, { type: 'equipItem', itemId });
+      if (started) saveWorldToLocalStorage(state);
+    },
+    onUnequipBack: () => {
+      sfx.unlock();
+      sfx.play('click');
+      applyCommand(state, { type: 'unequipBack' });
+      if (started) saveWorldToLocalStorage(state);
+    },
+    onRotateHero: () => {
+      state.player.facingAngle += Math.PI * 0.25;
+    },
+    onAllocateStat: (stat) => {
+      sfx.unlock();
+      sfx.play('click');
+      applyCommand(state, { type: 'allocateStat', stat });
+      saveWorldToLocalStorage(state);
+    },
+    onChooseSweepMod: (mod) => {
+      sfx.unlock();
+      sfx.play('equip');
+      applyCommand(state, { type: 'chooseSweepMod', mod });
+      saveWorldToLocalStorage(state);
+    },
+    onDialogueAction: (kind) => {
+      sfx.unlock();
+      if (kind === 'upgrade_baton') {
+        applyCommand(state, { type: 'upgradeBaton' });
+        sfx.play('equip');
+      } else if (kind === 'respec_stats') {
+        applyCommand(state, { type: 'respecStats' });
+        sfx.play('click');
+      } else if (kind === 'deliver_tape') {
+        applyCommand(state, { type: 'deliverTape' });
+        sfx.play('radioChime');
+      }
+      panels.closeDialogue(state);
+      saveWorldToLocalStorage(state);
+    },
+    onClosePanel: () => {
+      if (!started) return;
+      panels.openPanel(null, state, false);
+      renderer.cameraCtrl.inspectionMode = false;
+    },
+    onCloseDialogue: () => {
+      panels.closeDialogue(state);
+    }
+  });
+
+  const hud = new NfHud(
     hudRoot,
-    modalRoot,
     {
-      onStartRun: () => {
+      onBasicAttack: () => {
+        sfx.unlock();
+        queuedCommands.push({ type: 'basicAttack', aimAngle: cursorAimAngle });
+      },
+      onUseSkill: (slot) => {
+        sfx.unlock();
+        queuedCommands.push({ type: 'useSkill', slot, aimAngle: cursorAimAngle });
+      },
+      onDash: () => {
+        sfx.unlock();
+        queuedCommands.push({ type: 'dash' });
+      },
+      onTriggerTrace: () => {
+        sfx.unlock();
+        queuedCommands.push({ type: 'triggerTrace' });
+      },
+      onInteract: () => {
+        sfx.unlock();
+        queuedCommands.push({ type: 'interact' });
+      },
+      onTogglePanel: (panel) => {
+        if (!started) return;
         sfx.unlock();
         sfx.play('click');
-        cutIn.clear();
-        startRun(state);
+        const next = panels.activePanel === panel ? null : panel;
+        panels.openPanel(next, state, false);
+        renderer.cameraCtrl.inspectionMode = next === 'inventory';
       },
-      onPlayCard: (slot) => {
-        sfx.unlock();
-        queuedCardSlot = slot;
-      },
-      onTriggerOverdrive: () => {
-        sfx.unlock();
-        queuedOverdrive = true;
-      },
-      onPickDraft: (idx) => {
-        sfx.unlock();
-        sfx.play('card');
-        pickDraftCard(state, idx);
-      },
-      onUpgradeCard: (uid) => {
-        sfx.unlock();
-        if (upgradeDeckCard(state, uid)) sfx.play('heal');
-      },
-      onFinishShop: () => {
-        sfx.unlock();
-        sfx.play('click');
-        finishShop(state);
-      },
-      onSelectNode: (nodeId) => {
-        sfx.unlock();
-        sfx.play('click');
-        selectNextNode(state, nodeId);
+      onToggleShake: () => {
+        state.screenShakeEnabled = !state.screenShakeEnabled;
+        saveWorldToLocalStorage(state);
       },
       onToggleMute: () => {
         sfx.unlock();
         return sfx.toggleMute();
+      },
+      onManualSave: () => {
+        sfx.unlock();
+        sfx.play('click');
+        saveWorldToLocalStorage(state);
+        hud.pushToast('💾 บันทึกความคืบหน้าลงเครื่องแล้ว');
       }
     },
     sfx.isMuted()
   );
 
-  // ผูกคีย์บอร์ด (WASD / Arrow, Space / Shift Dash, 1-4 การ์ด, Q Overdrive, J ฟัน)
-  window.addEventListener('keydown', (e) => {
+  // เปิดมาในหน้าสร้างตัวละครพร้อมกล้องซูมโชว์โมเดล 3D ด้านซ้ายทันที!
+  hud.setVisible(false);
+  renderer.cameraCtrl.inspectionMode = true;
+  panels.openPanel('create', state, hasLocalSave());
+
+  // ===== ผูกเมาส์บนแคนวาส 3D เท่านั้น (ป้องกันคลิกทะลุ UI ไปสั่งเดิน 100%) =====
+  const canvas = renderer.canvas;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!started) return;
     sfx.unlock();
+
+    // กดล้อเมาส์ค้าง (หรือคลิกขวาค้าง) เพื่อหมุนกล้อง 360°
+    if (e.button === 1 || e.button === 2) {
+      e.preventDefault();
+      middleDragging = true;
+      lastDragX = e.clientX;
+      return;
+    }
+
+    if (e.button === 0) {
+      // ถ้าคลิกโดนศัตรู -> เลือกเป้าและวิ่งเข้าตีปกติซ้ำ
+      const enemyId = renderer.pickEnemyAtClient(state, e.clientX, e.clientY);
+      if (enemyId) {
+        queuedCommands.push({ type: 'selectTarget', enemyId, autoAttack: true });
+        return;
+      }
+      // คลิกซ้ายบนพื้น -> เดินอ้อมสิ่งกีดขวางด้วย A*
+      const groundPt = renderer.cameraCtrl.clientToWorldPoint(canvas, e.clientX, e.clientY, false);
+      if (groundPt) {
+        renderer.vfx.showClickMarker(groundPt.x, groundPt.z);
+        queuedCommands.push({ type: 'clickGround', x: groundPt.x, z: groundPt.z });
+      }
+    }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (middleDragging) {
+      const dx = e.clientX - lastDragX;
+      lastDragX = e.clientX;
+      renderer.cameraCtrl.rotateBy(dx);
+      return;
+    }
+    if (!started) return;
+    const pt = renderer.cameraCtrl.clientToWorldPoint(canvas, e.clientX, e.clientY, true);
+    if (pt) {
+      cursorAimAngle = Math.atan2(pt.z - state.player.z, pt.x - state.player.x);
+    }
+  });
+
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 1 || e.button === 2) middleDragging = false;
+  });
+
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (!started || panels.activePanel === 'inventory') return;
+      e.preventDefault();
+      renderer.cameraCtrl.zoomBy(e.deltaY);
+    },
+    { passive: false }
+  );
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // ===== ผูกคีย์บอร์ดครบตามสเปกข้อ 4 =====
+  window.addEventListener('keydown', (e) => {
+    // ไม่ดักคีย์ขณะกำลังพิมพ์ชื่อใน input
+    if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) {
+      return;
+    }
+    if (!started) return;
+    sfx.unlock();
+
     const code = e.code;
     keys.add(code);
 
-    if (state.phase !== 'combat') return;
+    if (code === 'Escape') {
+      if (panels.activeDialogue) {
+        panels.closeDialogue(state);
+      } else if (panels.activePanel) {
+        panels.openPanel(null, state, false);
+        renderer.cameraCtrl.inspectionMode = false;
+      } else {
+        queuedCommands.push({ type: 'selectTarget', enemyId: null, autoAttack: false });
+      }
+      return;
+    }
 
-    if (code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') {
+    if (code === 'KeyI') {
+      const next = panels.activePanel === 'inventory' ? null : 'inventory';
+      panels.openPanel(next, state, false);
+      renderer.cameraCtrl.inspectionMode = next === 'inventory';
+      sfx.play('click');
+      return;
+    }
+    if (code === 'KeyK') {
+      const next = panels.activePanel === 'skills' ? null : 'skills';
+      panels.openPanel(next, state, false);
+      renderer.cameraCtrl.inspectionMode = false;
+      sfx.play('click');
+      return;
+    }
+    if (code === 'KeyM') {
+      const next = panels.activePanel === 'map' ? null : 'map';
+      panels.openPanel(next, state, false);
+      renderer.cameraCtrl.inspectionMode = false;
+      sfx.play('click');
+      return;
+    }
+
+    if (code === 'Tab') {
       e.preventDefault();
-      queuedDash = true;
-    } else if (code === 'Digit1') {
-      queuedCardSlot = 0;
-    } else if (code === 'Digit2') {
-      queuedCardSlot = 1;
-    } else if (code === 'Digit3') {
-      queuedCardSlot = 2;
-    } else if (code === 'Digit4') {
-      queuedCardSlot = 3;
-    } else if (code === 'KeyQ' || code === 'KeyE') {
-      queuedOverdrive = true;
+      queuedCommands.push({ type: 'cycleTarget' });
     } else if (code === 'KeyJ') {
-      queuedAttack = true;
+      queuedCommands.push({ type: 'basicAttack', aimAngle: cursorAimAngle });
+    } else if (code === 'Digit1') {
+      queuedCommands.push({ type: 'useSkill', slot: 1, aimAngle: cursorAimAngle });
+    } else if (code === 'Digit2') {
+      queuedCommands.push({ type: 'useSkill', slot: 2, aimAngle: cursorAimAngle });
+    } else if (code === 'Space') {
+      e.preventDefault();
+      const inputR = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      const inputF = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const worldDir = renderer.cameraCtrl.screenAxisToWorld(inputR, inputF);
+      queuedCommands.push({ type: 'dash', dirX: worldDir.x, dirZ: worldDir.z });
+    } else if (code === 'KeyQ') {
+      queuedCommands.push({ type: 'triggerTrace' });
+    } else if (code === 'KeyF') {
+      queuedCommands.push({ type: 'interact' });
     }
   });
 
@@ -220,53 +416,27 @@ async function bootstrap(): Promise<void> {
 
   window.addEventListener('blur', () => {
     keys.clear();
-    mouseHeld = false;
+    middleDragging = false;
   });
 
-  // ผูกเมาส์บนแคนวาส 3D (Raycasting พื้น + คลิกซ้ายฟัน + คลิกขวา Dash)
-  const canvas = arena.canvas;
-  canvas.addEventListener('pointermove', (e) => {
-    const pt = arena.clientToWorld(e.clientX, e.clientY);
-    input.aimX = pt.x;
-    input.aimY = pt.y;
+  window.addEventListener('resize', () => {
+    renderer.resize(canvasRoot.clientWidth, canvasRoot.clientHeight);
   });
 
-  canvas.addEventListener('pointerdown', (e) => {
-    sfx.unlock();
-    const pt = arena.clientToWorld(e.clientX, e.clientY);
-    input.aimX = pt.x;
-    input.aimY = pt.y;
-    if (e.button === 2) {
-      queuedDash = true;
-    } else if (e.button === 0) {
-      mouseHeld = true;
-      queuedAttack = true;
-    }
-  });
-
-  window.addEventListener('pointerup', (e) => {
-    if (e.button === 0) mouseHeld = false;
-  });
-
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
-  // เครื่องมือช่วย QA อัตโนมัติใน Playwright
-  window.__overdriveDebug = {
+  // เครื่องมือ QA อัตโนมัติสำหรับ Playwright
+  window.__nfDebug = {
     getState: () => state,
-    fillOverdrive: () => {
-      state.player.overdrive = state.player.maxOverdrive;
+    dispatch: (cmd) => {
+      queuedCommands.push(cmd);
     },
-    clearWave: () => {
-      state.currentWave = state.totalWaves;
-      state.enemies = [];
+    teleport: (x, z) => {
+      state.player.x = x;
+      state.player.z = z;
+      state.player.path = [];
     },
-    jumpToBoss: () => {
-      state.nodes.forEach((n) => {
-        if (n.tier < 5) n.cleared = true;
-      });
-      state.currentNodeId = 'coop_shop';
-      state.phase = 'map';
-      selectNextNode(state, 'rooftop_boss');
+    openPanel: (p) => {
+      panels.openPanel(p, state, false);
+      renderer.cameraCtrl.inspectionMode = p === 'inventory' || p === 'create';
     }
   };
 
@@ -276,38 +446,33 @@ async function bootstrap(): Promise<void> {
     const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
     prevTime = now;
 
-    input.moveX = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-    input.moveY = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
-    input.attackHeld = mouseHeld || keys.has('KeyJ');
-    input.attackJustPressed = queuedAttack;
-    input.dashJustPressed = queuedDash;
-    input.cardSlotJustPressed = queuedCardSlot;
-    input.overdriveJustPressed = queuedOverdrive;
+    if (started) {
+      const inputR = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      const inputF = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const worldAxis = renderer.cameraCtrl.screenAxisToWorld(inputR, inputF);
+      queuedCommands.push({ type: 'moveAxis', x: worldAxis.x, z: worldAxis.z, aimAngle: cursorAimAngle });
+    }
 
-    queuedAttack = false;
-    queuedDash = false;
-    queuedCardSlot = null;
-    queuedOverdrive = false;
+    const batch = queuedCommands.splice(0, queuedCommands.length);
+    stepWorldFrame(state, batch, started ? dt : 0);
 
-    stepGame(state, input, dt);
-
-    // ปลุก Cut-in เต็มจอและเล่นเสียงเอฟเฟกต์จากอีเวนต์ในเฟรมนี้ (รวมอีเวนต์จาก HUD เช่น ฮีลห้องพยาบาล)
-    for (const ev of state.events) {
-      if (ev.type === 'cutInStart') {
-        cutIn.show(ev.titleTh);
+    const events = state.events.splice(0, state.events.length);
+    if (events.length > 0) {
+      const autoSave = playWorldEvents(events, hud, panels, state);
+      if (autoSave && started) {
+        saveWorldToLocalStorage(state);
+        if (panels.activePanel) panels.render(state, false);
       }
     }
-    playEventsSfx(state.events);
 
-    arena.sync(state, state.events, dt);
-    state.events = [];
-    hud.sync(state);
+    renderer.sync(state, events, dt);
+    if (started) {
+      hud.sync(state, panels.activePanel, dt);
+    }
 
     requestAnimationFrame(tick);
   };
 
-  hud.sync(state);
-  arena.sync(state, [], 0.016);
   requestAnimationFrame(tick);
 }
 

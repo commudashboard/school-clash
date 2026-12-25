@@ -5,8 +5,22 @@ export type SfxName =
   | 'slash1'
   | 'slash2'
   | 'slash3'
+  | 'whiff'
+  | 'hitFlesh'
+  | 'hitMetal'
+  | 'hitHeavy'
   | 'punch'
   | 'dash'
+  | 'traceArm'
+  | 'traceFire'
+  | 'interrupt'
+  | 'breaker'
+  | 'speakerHit'
+  | 'speakerBreak'
+  | 'radioChime'
+  | 'pickup'
+  | 'equip'
+  | 'levelUp'
   | 'card'
   | 'lightning'
   | 'cyclone'
@@ -18,6 +32,7 @@ export type SfxName =
   | 'ko'
   | 'heal'
   | 'telegraph'
+  | 'bossRail'
   | 'victory'
   | 'defeat'
   | 'click'
@@ -49,7 +64,7 @@ interface NotesRecipe {
 
 type SfxRecipe = GlideRecipe | NotesRecipe;
 
-const STORAGE_KEY = 'ran_overdrive_sfx_muted';
+const STORAGE_KEY = 'nf_sfx_muted';
 const MASTER_GAIN = 0.62;
 const MAX_VOICES = 10;
 
@@ -57,8 +72,22 @@ const RECIPES: Record<SfxName, SfxRecipe> = {
   slash1: { kind: 'noise', filterType: 'bandpass', q: 1.2, startHz: 2600, endHz: 620, ms: 95, gain: 0.16, group: 'hit', cooldownMs: 55 },
   slash2: { kind: 'noise', filterType: 'bandpass', q: 1.1, startHz: 3100, endHz: 520, ms: 105, gain: 0.18, group: 'hit', cooldownMs: 55 },
   slash3: { kind: 'glide', wave: 'sawtooth', filterType: 'lowpass', filterHz: 1900, startHz: 420, endHz: 65, ms: 165, gain: 0.20, group: 'hit', cooldownMs: 70 },
+  whiff: { kind: 'noise', filterType: 'bandpass', q: 1.8, startHz: 1700, endHz: 420, ms: 90, gain: 0.11, group: 'hit', cooldownMs: 55 },
+  hitFlesh: { kind: 'glide', wave: 'triangle', filterType: 'lowpass', filterHz: 950, startHz: 210, endHz: 54, ms: 90, gain: 0.22, group: 'hit', cooldownMs: 45 },
+  hitMetal: { kind: 'notes', wave: 'square', notes: [1320, 990, 1760], ms: 110, gain: 0.10, group: 'hit', cooldownMs: 50 },
+  hitHeavy: { kind: 'glide', wave: 'sawtooth', filterType: 'lowpass', filterHz: 1200, startHz: 260, endHz: 44, ms: 170, gain: 0.25, group: 'hit', cooldownMs: 65 },
   punch: { kind: 'glide', wave: 'sine', startHz: 160, endHz: 48, ms: 85, gain: 0.22, group: 'hit', cooldownMs: 55 },
   dash: { kind: 'noise', filterType: 'highpass', q: 0.7, startHz: 1800, endHz: 320, ms: 120, gain: 0.13, group: 'fx', cooldownMs: 80 },
+  traceArm: { kind: 'notes', wave: 'sine', notes: [660, 880, 1320], ms: 160, gain: 0.11, group: 'fx', cooldownMs: 90 },
+  traceFire: { kind: 'glide', wave: 'triangle', filterType: 'bandpass', filterHz: 1100, startHz: 920, endHz: 180, ms: 210, gain: 0.22, group: 'fx', cooldownMs: 90 },
+  interrupt: { kind: 'notes', wave: 'sawtooth', notes: [880, 1174.66, 659.25], ms: 140, gain: 0.13, group: 'fx', cooldownMs: 80 },
+  breaker: { kind: 'notes', wave: 'square', notes: [180, 440, 660], ms: 190, gain: 0.15, group: 'fx', cooldownMs: 150 },
+  speakerHit: { kind: 'notes', wave: 'sawtooth', notes: [520, 310], ms: 110, gain: 0.13, group: 'hit', cooldownMs: 60 },
+  speakerBreak: { kind: 'glide', wave: 'sawtooth', filterType: 'lowpass', filterHz: 1600, startHz: 780, endHz: 60, ms: 320, gain: 0.20, group: 'fx', cooldownMs: 120 },
+  radioChime: { kind: 'notes', wave: 'sine', notes: [523.25, 659.25, 783.99, 659.25], ms: 460, gain: 0.10, group: 'result', cooldownMs: 250 },
+  pickup: { kind: 'notes', wave: 'triangle', notes: [587.33, 880], ms: 110, gain: 0.12, group: 'ui', cooldownMs: 45 },
+  equip: { kind: 'notes', wave: 'triangle', notes: [440, 554.37, 659.25], ms: 130, gain: 0.12, group: 'ui', cooldownMs: 60 },
+  levelUp: { kind: 'notes', wave: 'triangle', notes: [440, 554.37, 659.25, 880, 1108.73], ms: 440, gain: 0.15, group: 'result', cooldownMs: 250 },
   card: { kind: 'notes', wave: 'triangle', notes: [523.25, 783.99], ms: 90, gain: 0.12, group: 'ui', cooldownMs: 55 },
   lightning: { kind: 'notes', wave: 'sawtooth', notes: [1240, 880, 1480, 660], ms: 170, gain: 0.08, group: 'fx', cooldownMs: 85 },
   cyclone: { kind: 'noise', filterType: 'bandpass', q: 0.9, startHz: 1800, endHz: 260, ms: 230, gain: 0.17, group: 'fx', cooldownMs: 100 },
@@ -69,7 +98,8 @@ const RECIPES: Record<SfxName, SfxRecipe> = {
   hurt: { kind: 'glide', wave: 'square', filterType: 'lowpass', filterHz: 900, startHz: 190, endHz: 64, ms: 130, gain: 0.13, group: 'hit', cooldownMs: 90 },
   ko: { kind: 'glide', wave: 'triangle', startHz: 340, endHz: 68, ms: 220, gain: 0.16, group: 'fx', cooldownMs: 80 },
   heal: { kind: 'notes', wave: 'sine', notes: [523.25, 659.25, 783.99, 1046.5], ms: 220, gain: 0.11, group: 'fx', cooldownMs: 100 },
-  telegraph: { kind: 'notes', wave: 'triangle', notes: [740, 587.33], ms: 120, gain: 0.08, group: 'fx', cooldownMs: 150 },
+  telegraph: { kind: 'notes', wave: 'sawtooth', notes: [330, 293.66], ms: 150, gain: 0.09, group: 'fx', cooldownMs: 150 },
+  bossRail: { kind: 'glide', wave: 'sawtooth', filterType: 'lowpass', filterHz: 1400, startHz: 180, endHz: 48, ms: 420, gain: 0.24, group: 'result', cooldownMs: 200 },
   victory: { kind: 'notes', wave: 'triangle', notes: [523.25, 659.25, 783.99, 1046.5], ms: 520, gain: 0.14, group: 'result', cooldownMs: 200 },
   defeat: { kind: 'notes', wave: 'triangle', notes: [392, 329.63, 261.63, 196], ms: 540, gain: 0.13, group: 'result', cooldownMs: 200 },
   click: { kind: 'glide', wave: 'sine', startHz: 1050, endHz: 640, ms: 28, gain: 0.08, group: 'ui', cooldownMs: 35 },

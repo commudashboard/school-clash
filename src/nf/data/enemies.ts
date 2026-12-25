@@ -1,0 +1,153 @@
+// ข้อมูลศัตรู 3 ชนิด, หุ่นซ้อม, ลำโพงมุมสนาม และบอส "นายสถานีเที่ยวสุดท้าย"
+
+import type { EnemyArchetype, MaterialKind, ZoneId } from '../types';
+
+export interface EnemyTemplate {
+  archetype: EnemyArchetype;
+  nameTh: string;
+  maxHp: number;
+  armor: number;
+  radius: number;
+  moveSpeed: number;
+  aggroRange: number;
+  leashRange: number;
+  attackRange: number;
+  damage: number;
+  expReward: number;
+  material: MaterialKind;
+  frontalBlockRatio: number;
+  respawnSec: number;
+}
+
+export const ENEMY_TEMPLATES: Record<EnemyArchetype, EnemyTemplate> = {
+  dummy: {
+    archetype: 'dummy',
+    nameTh: 'หุ่นซ้อมวิทยุ',
+    maxHp: 9999,
+    armor: 0,
+    radius: 0.65,
+    moveSpeed: 0,
+    aggroRange: 0,
+    leashRange: 0,
+    attackRange: 0,
+    damage: 0,
+    expReward: 0,
+    material: 'wood',
+    frontalBlockRatio: 0,
+    respawnSec: 0
+  },
+  courier: {
+    archetype: 'courier',
+    nameTh: 'เงาคนส่งของ',
+    maxHp: 60,
+    armor: 0,
+    radius: 0.55,
+    moveSpeed: 4.1,
+    aggroRange: 8.5,
+    leashRange: 14.5,
+    attackRange: 4.8,
+    damage: 14,
+    expReward: 55,
+    material: 'flesh',
+    frontalBlockRatio: 0,
+    respawnSec: 18
+  },
+  welder: {
+    archetype: 'welder',
+    nameTh: 'เงาช่างเชื่อม',
+    maxHp: 95,
+    armor: 2,
+    radius: 0.68,
+    moveSpeed: 2.5,
+    aggroRange: 7.5,
+    leashRange: 13.0,
+    attackRange: 2.3,
+    damage: 19,
+    expReward: 85,
+    material: 'metal',
+    frontalBlockRatio: 0.7,
+    respawnSec: 22
+  },
+  announcer: {
+    archetype: 'announcer',
+    nameTh: 'เงาคนประกาศ',
+    maxHp: 55,
+    armor: 0,
+    radius: 0.55,
+    moveSpeed: 2.9,
+    aggroRange: 10.0,
+    leashRange: 15.0,
+    attackRange: 7.5,
+    damage: 11,
+    expReward: 75,
+    material: 'flesh',
+    frontalBlockRatio: 0,
+    respawnSec: 20
+  },
+  boss_stationmaster: {
+    archetype: 'boss_stationmaster',
+    nameTh: 'นายสถานีเที่ยวสุดท้าย',
+    maxHp: 650,
+    armor: 3,
+    radius: 0.95,
+    moveSpeed: 3.1,
+    aggroRange: 14.5,
+    leashRange: 22.0,
+    attackRange: 11.5,
+    damage: 26,
+    expReward: 260,
+    material: 'metal',
+    frontalBlockRatio: 0,
+    respawnSec: 0
+  },
+  boss_speaker: {
+    archetype: 'boss_speaker',
+    nameTh: 'ลำโพงมุมสนาม',
+    maxHp: 85,
+    armor: 0,
+    radius: 0.75,
+    moveSpeed: 0,
+    aggroRange: 0,
+    leashRange: 0,
+    attackRange: 0,
+    damage: 0,
+    expReward: 35,
+    material: 'metal',
+    frontalBlockRatio: 0,
+    respawnSec: 0
+  }
+};
+
+export interface EnemySpawnPoint {
+  id: string;
+  archetype: EnemyArchetype;
+  zone: ZoneId;
+  x: number;
+  z: number;
+  patrolX: number;
+  patrolZ: number;
+  isDestructibleProp?: boolean;
+}
+
+// จัดวางจุดศัตรูให้เคลียร์ตลาดแล้วได้เลเวล 3 + เศษโลหะครบ 5 ชิ้นก่อนเจอบอสโดยไม่ต้องยืนรอเกิด
+export const INITIAL_ENEMY_SPAWNS: readonly EnemySpawnPoint[] = [
+  // หุ่นซ้อมในลานวิทยุ (Safe Zone)
+  { id: 'enemy_dummy', archetype: 'dummy', zone: 'courtyard', x: -1.2, z: -5.5, patrolX: -1.2, patrolZ: -5.5 },
+
+  // ตลาดใต้ราง — ซอยใต้ (เงาคนส่งของ 2 ตัว)
+  { id: 'market_courier_1', archetype: 'courier', zone: 'market', x: 10.5, z: 6.2, patrolX: 16.5, patrolZ: 6.2 },
+  { id: 'market_courier_2', archetype: 'courier', zone: 'market', x: 19.5, z: 7.4, patrolX: 24.0, patrolZ: 5.2 },
+
+  // ตลาดใต้ราง — ซอยเหนือหน้าเบรกเกอร์ (เงาช่างเชื่อม 2 ตัว)
+  { id: 'market_welder_1', archetype: 'welder', zone: 'market', x: 14.5, z: -7.0, patrolX: 18.5, patrolZ: -7.0 },
+  { id: 'market_welder_2', archetype: 'welder', zone: 'market', x: 23.0, z: -8.5, patrolX: 20.5, patrolZ: -6.0 },
+
+  // ตลาดใต้ราง — ลานท้ายตลาดก่อนเข้าสนามฟุตซอล (เงาคนประกาศ + คุ้มกัน)
+  { id: 'market_announcer_1', archetype: 'announcer', zone: 'market', x: 26.2, z: 0.4, patrolX: 26.2, patrolZ: -2.2 },
+  { id: 'market_courier_3', archetype: 'courier', zone: 'market', x: 24.8, z: 2.8, patrolX: 22.0, patrolZ: 3.4 },
+
+  // สนามฟุตซอลริมคลอง — บอส + ลำโพงมุมสนาม 2 ตัว
+  { id: 'boss_stationmaster', archetype: 'boss_stationmaster', zone: 'futsal', x: 44.5, z: 0.0, patrolX: 42.0, patrolZ: 0.0 },
+  { id: 'boss_speaker_nw', archetype: 'boss_speaker', zone: 'futsal', x: 34.5, z: -10.2, patrolX: 34.5, patrolZ: -10.2, isDestructibleProp: true },
+  { id: 'boss_speaker_se', archetype: 'boss_speaker', zone: 'futsal', x: 48.2, z: 10.2, patrolX: 48.2, patrolZ: 10.2, isDestructibleProp: true }
+];

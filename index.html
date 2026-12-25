@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>RAN Academy: Overdrive — ศึกสถาบันยามค่ำ</title>
-  <meta name="description" content="Anime Night-Campus 3D Action Deckbuilder Roguelike — โมเดล 3D สไตล์ RAN Online ผสมผสานการฟันดุเดือด การ์ดสดในมือ และคัตอินท่าไม้ตายสไตล์ Persona 5" />
+  <title>คืนคลื่นซ้อน (Night Frequency) — 3D Action RPG</title>
+  <meta name="description" content="เกม 3D Action RPG ภาษาไทยแนววิทยาลัยกลางคืนและศิลปะการต่อสู้ — เมืองท่าศิลาเวหา โลกเชื่อมต่อ 3 โซน ระบบรอยเสียง และเปลี่ยนชุด 3D แบบเรียลไทม์" />
   <meta name="theme-color" content="#090b14" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23090b14'/%3E%3Cpath d='M36 6L14 36h16l-4 22 24-30H34l2-22z' fill='%23facc15' stroke='%23e11d48' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E" />
@@ -14,14 +14,12 @@
 </head>
 <body>
   <div id="game-shell">
-    <!-- เลเยอร์ Three.js WebGL 3D ลานโรงเรียนยามค่ำสไตล์ RAN Online -->
-    <div id="pixi-root"></div>
-    <!-- เลเยอร์ HUD เฉียงสไตล์ Persona 5 + การ์ด 4 ใบในมือ -->
+    <!-- เลเยอร์ Three.js WebGL 3D โลกต่อเนื่องเมืองท่าศิลาเวหา -->
+    <div id="canvas-root"></div>
+    <!-- เลเยอร์ HUD ภาษาไทย (HP/กำลัง/EXP/เป้าหมาย/สกิล/รอยเสียง Q/ภารกิจ) -->
     <div id="hud-root"></div>
-    <!-- เลเยอร์ Cut-in ท่าไม้ตาย Overdrive เต็มจอ -->
-    <div id="cutin-root"></div>
-    <!-- เลเยอร์หน้าจอ Title / 3-Card Draft / แผนที่ 5 โหนด / Victory / Defeat -->
-    <div id="modal-root"></div>
+    <!-- เลเยอร์หน้าต่างสร้างตัวละคร / กระเป๋าเปลี่ยนชุด 3D / ทักษะ / แผนที่ / บทสนทนา NPC -->
+    <div id="panel-root"></div>
   </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
