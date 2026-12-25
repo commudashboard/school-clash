@@ -1,0 +1,26 @@
+{
+  "name": "RAN Academy: Overdrive",
+  "short_name": "RAN Overdrive",
+  "description": "Anime Night-Campus 2.5D Action Deckbuilder Roguelike (Hades x Slay the Spire x Persona 5 Cut-in)",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#090b14",
+  "theme_color": "#e11d48",
+  "lang": "th",
+  "icons": [
+    {
+      "src": "./assets/icons/pwa_192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icons/pwa_512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,15 +1,26 @@
-# ศึกโรงเรียน (School Clash) — Isometric RTS
+# ⚡ RAN Academy: Overdrive
 
-เกมวางแผนแบบเรียลไทม์มุมมอง Isometric แนวนอน (`1280×720`) บนเว็บเบราว์เซอร์ (Phaser 3 CDN + Firebase Spark, ไม่ต้อง build/npm)
+**Anime Night-Campus 2.5D Action Deckbuilder Roguelike** (*Hades × Slay the Spire × Persona 5 Cut-in*)
 
-## เอกสารหลักในโปรเจกต์
-- [GAME_DESIGN.md](./GAME_DESIGN.md) — เอกสารออกแบบเกมฉบับสมบูรณ์ (Isometric RTS, ภาพ PNG ต้นฉบับ, หัวโจก 4 โรงเรียน, ร้านค้าไม้/กระบอง, แผน 6 Phase)
-- [docs/superpowers/plans/2026-12-10-phase1-isometric-rts.md](./docs/superpowers/plans/2026-12-10-phase1-isometric-rts.md) — แผนลงมือทำ Phase 1 (Task 1–5)
+## จุดเด่นของเกม
+- **Real-Time Action Combat (Hades Feel):** เดิน 8 ทิศ, Dash พุ่งหลบพร้อมภาพติดตา Afterimage + อมตะ `i-frame 0.22s`, ฟันคอมโบ 3 จังหวะพร้อม Hitstop, Screen Shake และเส้นฟันดาบ WebGL Additive
+- **Live 4-Card Skill Hand (Slay the Spire):** ร่ายการ์ดสกิลสดในมือด้วยปุ่ม `1–4` หรือคลิก (ฟ้าผ่าลูกโซ่, พายุฟันกวาด, พุ่งแทงทะลุ, โล่สะท้อน, ใบมีดเพลิง, เร่งเครื่องคลั่ง และการ์ด Rare ดราฟต์อีก 4 แบบ)
+- **Persona 5 Overdrive Cut-in:** เมื่อเกจ Overdrive เต็ม `100%` กด `Q` เพื่อหยุดเวลา 0.7 วิ ขึ้นฉาก Cut-in เต็มจอก่อนระเบิดสายฟ้ากวาดทั้งลาน!
+- **Campus Run 5 โหนด & บอสหัวโจกดาดฟ้า:** เคลียร์เวฟ → เลือกการ์ดใหม่ 1 ใน 3 ใบ → เลือกเส้นทางบนแผนที่โรงเรียน (โรงอาหาร / ห้องพยาบาล / โถงกลาง / ร้านสหกรณ์อัปเกรด `+40%` / สนามฟุตบอล Elite / ดาดฟ้าบอส **พี่สิงห์เหล็ก 2 เฟส!**)
 
-## วิธีทำต่อบนคอมอีกเครื่อง
-1. โคลนโปรเจกต์ลงเครื่อง:
-   ```bash
-   git clone https://github.com/commudashboard/school-clash.git
-   ```
-2. เปิดโฟลเดอร์ `school-clash` ใน Antigravity แล้วพิมพ์สั่ง:
-   > อ่าน `GAME_DESIGN.md` และแผนใน `docs/superpowers/plans/2026-12-10-phase1-isometric-rts.md` แล้วเริ่มลงมือทำ Phase 1 ตามแผนด้วยวิธี Native (Task 1 ถึง Task 5) ได้เลย
+## วิธีรันและทดสอบ
+```powershell
+npm install
+npm run dev       # เปิดเล่นระหว่างพัฒนาที่ http://127.0.0.1:5173
+npm test          # รัน Unit Test (Vitest Pure Deterministic Logic)
+npm run typecheck # ตรวจชนิดข้อมูล TypeScript
+npm run build     # บิลด์โปรดักชันลง dist/
+npm run preview   # ทดสอบเวอร์ชันบิลด์ที่ http://127.0.0.1:4173
+```
+
+## การควบคุม
+- `WASD` / ปุ่มลูกศร: เดิน 8 ทิศ
+- `คลิกซ้าย` หรือ `J`: คอมโบฟัน 3 จังหวะตามทิศเมาส์
+- `Space` / `Shift` / `คลิกขวา`: Dash พุ่งหลบ (อมตะชั่วครู่ + ข้ามวงคลื่นบอสได้)
+- `1`–`4` หรือคลิกที่การ์ด: ร่ายการ์ดสกิลสดในมือ
+- `Q` / `E` หรือคลิกปุ่มทอง: ปลดปล่อย **Overdrive Cut-in Ultimate** เมื่อเกจเต็ม 100%
