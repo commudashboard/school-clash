@@ -1,7 +1,7 @@
-// คลังไอเทม อุปกรณ์สวมใส่ 6 ช่องที่เปลี่ยนรูปร่าง 3D จริงบนตัวละคร และไอเทมภารกิจ
-// ชิ้นส่วน top / bottom / shoes / back แมปเข้ากับ SkinnedMesh จริงของโมเดล Quaternius Modular 5 ชุด
+// คลังไอเทม อุปกรณ์สวมใส่ 6 ช่อง (4 อาวุธ + เสื้อ/กางเกง/รองเท้า/กระเป๋าหลัง 3D จริง + ชุด 3 กลุ่มอาสา + ชุดท่าเรือ)
+// รองรับ customModelUrl เพื่อโยนไฟล์ .glb จาก Tripo3D เข้า public/assets/models/custom/ ได้ทันที
 
-import type { FactionId, ItemDef } from '../types';
+import type { FactionId, ItemDef, WeaponKind } from '../types';
 
 export interface FactionMeta {
   id: FactionId;
@@ -44,13 +44,14 @@ export const FACTIONS: readonly FactionMeta[] = [
 ];
 
 export const ITEM_CATALOG: Record<string, ItemDef> = {
-  // ===== อาวุธ (Weapon — กระบองพับคู่ 3 ระดับ) =====
+  // ===== อาวุธครบ 4 สาย (เปลี่ยนแล้วท่าโจมตี สกิล 1–4 และโมเดล 3D ในมือเปลี่ยนทันที!) =====
   weapon_baton_base: {
     id: 'weapon_baton_base',
     nameTh: 'กระบองพับคู่มาตรฐาน',
-    descTh: 'กระบองเหล็กพับได้คู่ใจนักศึกษาฝึกงาน คุมจังหวะระยะประชิดได้คล่อง',
+    descTh: 'สายประชิดและจัดตำแหน่ง — คอมโบ 3 จังหวะ · ตัดจังหวะ · กวาดปากซอย · รับแล้วคืน · ปิดวง',
     category: 'equipment',
     slot: 'weapon',
+    weaponKind: 'baton',
     rarity: 'common',
     stats: { atk: 0 },
     weaponGlowHex: 0xf59e0b,
@@ -62,6 +63,7 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
     descTh: 'เสริมแกนเหล็กจากเศษโลหะ 5 ชิ้น แรงฟาดหนักขึ้นและประกายอำพันชัดกว่าเดิม',
     category: 'equipment',
     slot: 'weapon',
+    weaponKind: 'baton',
     rarity: 'rare',
     stats: { atk: 5 },
     weaponGlowHex: 0xf59e0b,
@@ -73,13 +75,50 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
     descTh: 'ติดตั้งชิ้นส่วนแกนคลื่นจากนายสถานี ส่งแรงสั่นสะเทือนทะลุเกราะได้ดีเยี่ยม',
     category: 'equipment',
     slot: 'weapon',
+    weaponKind: 'baton',
     rarity: 'epic',
     stats: { atk: 11, staminaRegen: 2 },
     weaponGlowHex: 0xfbbf24,
     weaponTier: 2
   },
+  weapon_rail_spike: {
+    id: 'weapon_rail_spike',
+    nameTh: 'เครื่องยิงหมุดแม่เหล็ก',
+    descTh: 'สายระยะไกล 12m — ยิงทะลุแนว · หมุดหน่วง · เจาะแนว 5 ตัว · สายสะดุด · ถอนหมุด',
+    category: 'equipment',
+    slot: 'weapon',
+    weaponKind: 'railgun',
+    rarity: 'rare',
+    stats: { atk: 3, moveSpeed: 0.15 },
+    weaponGlowHex: 0x38bdf8,
+    weaponTier: 1
+  },
+  weapon_wheel_shield: {
+    id: 'weapon_wheel_shield',
+    nameTh: 'โล่ล้อเหล็ก',
+    descTh: 'สายแนวหน้าคุ้มกัน — กระแทกพื้น 2.5m · เบียดทาง · ตั้งแนว · เรียกสายตา · ป้อมเคลื่อนที่',
+    category: 'equipment',
+    slot: 'weapon',
+    weaponKind: 'shield',
+    rarity: 'rare',
+    stats: { def: 3, maxHp: 22 },
+    weaponGlowHex: 0xf97316,
+    weaponTier: 1
+  },
+  weapon_tuning_fork: {
+    id: 'weapon_tuning_fork',
+    nameTh: 'ส้อมเสียงยาว',
+    descTh: 'สายสนับสนุนและควบคุม — วงคลื่น 9m · ปรับคลื่นฮีลทีม · ตัดสัญญาณ · เสียงต่ำ · ประสานโล่',
+    category: 'equipment',
+    slot: 'weapon',
+    weaponKind: 'tuning_fork',
+    rarity: 'rare',
+    stats: { staminaRegen: 3, maxHp: 10 },
+    weaponGlowHex: 0x4ade80,
+    weaponTier: 1
+  },
 
-  // ===== เสื้อ (Top — สลับ SkinnedMesh *_Body จริงบนตัวละคร!) =====
+  // ===== เสื้อ (Top — สลับ SkinnedMesh *_Body 3D จริง!) =====
   top_workshop_shirt: {
     id: 'top_workshop_shirt',
     nameTh: 'เสื้อช็อปช่างสะพาน',
@@ -131,6 +170,32 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
     primaryColor: '#2d3748',
     secondaryColor: '#f59e0b',
     accentColor: '#94a3b8'
+  },
+  top_bridge_elite: {
+    id: 'top_bridge_elite',
+    nameTh: 'ชุดเกราะหัวหน้าช่างสะพาน',
+    descTh: 'ชุดกันกระแทกสีส้ม-เหล็กประจำทีมปะทะใต้ทางรถไฟ',
+    category: 'equipment',
+    slot: 'top',
+    rarity: 'epic',
+    stats: { def: 4, maxHp: 26, atk: 2 },
+    partSource: 'swat',
+    primaryColor: '#7c2d12',
+    secondaryColor: '#fb923c',
+    accentColor: '#facc15'
+  },
+  top_archivist_coat: {
+    id: 'top_archivist_coat',
+    nameTh: 'เสื้อโค้ตนักจดเสียงท่าเรือ',
+    descTh: 'เสื้อคลุมกันลมทะเลสีน้ำเงินครามพร้อมสายคล้องเครื่องบันทึก',
+    category: 'equipment',
+    slot: 'top',
+    rarity: 'epic',
+    stats: { maxHp: 22, staminaRegen: 2.5, def: 2 },
+    partSource: 'adventurer',
+    primaryColor: '#0f2942',
+    secondaryColor: '#38bdf8',
+    accentColor: '#e0f2fe'
   },
   top_station_coat: {
     id: 'top_station_coat',
@@ -194,6 +259,18 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
     partSource: 'swat',
     primaryColor: '#1f2937',
     secondaryColor: '#64748b'
+  },
+  bottom_pier_waders: {
+    id: 'bottom_pier_waders',
+    nameTh: 'กางเกงกันน้ำท่าเรือศิลาเวหา',
+    descTh: 'กางเกงกันน้ำเค็มของทีมท่าเรือ ลุยสะพานเปียกได้อย่างมั่นคง',
+    category: 'equipment',
+    slot: 'bottom',
+    rarity: 'epic',
+    stats: { def: 3, maxHp: 20, moveSpeed: 0.25 },
+    partSource: 'adventurer',
+    primaryColor: '#152938',
+    secondaryColor: '#38bdf8'
   },
 
   // ===== รองเท้า (Shoes — สลับ SkinnedMesh *_Feet จริง!) =====
@@ -261,6 +338,19 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
     secondaryColor: '#38bdf8',
     hasBackpack: true
   },
+  back_coil_pack: {
+    id: 'back_coil_pack',
+    nameTh: 'ถังคอยล์แม่เหล็กท่าเรือ',
+    descTh: 'ชุดแบตเสริมพลังอาวุธคลื่นและหมุดแม่เหล็กจากโกดังท่าเรือ',
+    category: 'equipment',
+    slot: 'back',
+    rarity: 'epic',
+    stats: { maxHp: 18, atk: 3, staminaRegen: 3 },
+    partSource: 'adventurer',
+    primaryColor: '#27272a',
+    secondaryColor: '#4ade80',
+    hasBackpack: true
+  },
 
   // ===== วัตถุดิบ & ไอเทมภารกิจ =====
   scrap_metal: {
@@ -281,4 +371,8 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
 
 export function getItemDef(itemId: string): ItemDef | undefined {
   return ITEM_CATALOG[itemId];
+}
+
+export function getWeaponKindFromItem(itemId: string): WeaponKind {
+  return ITEM_CATALOG[itemId]?.weaponKind ?? 'baton';
 }

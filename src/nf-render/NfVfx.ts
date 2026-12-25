@@ -1,18 +1,18 @@
-// ระบบ VFX ของ "คืนคลื่นซ้อน":
-// แยกภาษาภาพชัดเจน 100%:
-// - รอยเสียงผู้เล่น [Q]: เส้นประสีอำพัน-ฟ้า + ขีดนับถอยหลัง 3 ขีด
-// - พื้นที่อันตรายศัตรู: ลายเฉียงทึบสีแดงเข้ม
-// - แนวทางรถไฟบอส: รางเหล็กคู่ + หมอนรองรางเรืองแสงแดง
+// ระบบ VFX Phase 2 ของ "คืนคลื่นซ้อน":
+// - รอยเสียง [Q] ครบ 3 รูปทรง (พัด / เส้นตรงเครื่องยิงหมุด / วงกลมโล่-ส้อมเสียง) เส้นประ + 3 ขีดนับถอยหลัง + แชร์ในปาร์ตี้
+// - สายสะดุดหมุดแม่เหล็ก 3D, คลื่นฮีล/โล่ปาร์ตี้, แรงดึงปิดวง, สวนกลับรับแล้วคืน
+// - รองรับ "ลดเอฟเฟกต์เพื่อน" (allyVfxReduced) โดยยังคงคำเตือนอันตรายของศัตรูชัด 100%
 
 import * as THREE from 'three';
-import type { DangerTelegraph, SoundTraceState, WorldEvent } from '../nf/types';
+import type { DangerTelegraph, SoundTraceState, TripwireZone, WorldEvent } from '../nf/types';
 import { worldAngleToYaw } from './NfActorRig';
 
-interface TransientArc {
+interface TransientMesh {
   mesh: THREE.Mesh;
   life: number;
   maxLife: number;
   spin: number;
+  baseOpacity: number;
 }
 
 interface SparkItem {
@@ -33,7 +33,6 @@ interface FloatingLabel {
   sy: number;
 }
 
-// สร้างเทกซ์เจอร์ลายเฉียงทึบสีแดงสำหรับพื้นที่อันตรายศัตรู
 function createHatchedDangerTexture(isRail: boolean): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
@@ -42,7 +41,6 @@ function createHatchedDangerTexture(isRail: boolean): THREE.CanvasTexture {
   ctx.fillStyle = isRail ? 'rgba(185, 28, 28, 0.34)' : 'rgba(225, 29, 72, 0.28)';
   ctx.fillRect(0, 0, 256, 256);
 
-  // ลายเฉียงทึบชัดเจน
   ctx.strokeStyle = isRail ? 'rgba(248, 113, 113, 0.72)' : 'rgba(251, 113, 133, 0.75)';
   ctx.lineWidth = 14;
   for (let i = -256; i < 512; i += 38) {
@@ -53,7 +51,6 @@ function createHatchedDangerTexture(isRail: boolean): THREE.CanvasTexture {
   }
 
   if (isRail) {
-    // รางรถไฟคู่สองข้าง + หมอนรองราง
     ctx.fillStyle = '#fecaca';
     ctx.fillRect(26, 0, 12, 256);
     ctx.fillRect(218, 0, 12, 256);
@@ -72,6 +69,7 @@ function createHatchedDangerTexture(isRail: boolean): THREE.CanvasTexture {
 export class NfVfxLayer {
   public readonly root = new THREE.Group();
   private readonly traceGroup = new THREE.Group();
+  private readonly wireGroup = new THREE.Group();
   private readonly telegraphGroup = new THREE.Group();
   private readonly clickMarker: THREE.Mesh;
 
@@ -79,15 +77,18 @@ export class NfVfxLayer {
   private readonly dangerHatchTex = createHatchedDangerTexture(false);
   private readonly railHatchTex = createHatchedDangerTexture(true);
 
-  private arcs: TransientArc[] = [];
+  private arcs: TransientMesh[] = [];
   private sparks: SparkItem[] = [];
   private labels: FloatingLabel[] = [];
-  private lastTraceSig = '';
+  private telegraphMeshes = new Map<string, THREE.Mesh>();
+  private lastTracesSig = '';
+  private lastWireSig = '';
   private clickMarkerLife = 0;
   private rng = 918273;
 
   constructor() {
     this.root.add(this.traceGroup);
+    this.root.add(this.wireGroup);
     this.root.add(this.telegraphGroup);
 
     const cmGeo = new THREE.RingGeometry(0.24, 0.36, 20);
@@ -114,23 +115,80 @@ export class NfVfxLayer {
     this.clickMarkerLife = 0.55;
   }
 
-  public handleEvent(ev: WorldEvent): void {
+  public handleEvent(ev: WorldEvent, myPlayerId: string, allyVfxReduced: boolean): void {
+    const isAllyEv = 'actorId' in ev && ev.actorId !== myPlayerId;
+    const allyDim = isAllyEv && allyVfxReduced ? 0.25 : 1.0;
+
     switch (ev.type) {
       case 'attackStart': {
-        // แสดงเส้นแสงอำพันสั้นๆ ตามปลายกระบองเฉพาะท่าหนัก
-        const color = ev.heavy ? 0xf59e0b : 0x93c5fd;
-        const reach = ev.animKey === 'skill_sweep' ? 3.0 : ev.heavy ? 2.25 : 1.75;
-        const arc = ev.animKey === 'skill_sweep' ? 150 : ev.heavy ? 120 : 95;
-        this.spawnSlashFan(ev.x, ev.z, ev.angle, reach, arc, color, ev.heavy ? 0.24 : 0.14);
+        const color =
+          ev.weaponKind === 'railgun'
+            ? 0x38bdf8
+            : ev.weaponKind === 'shield'
+              ? 0xf97316
+              : ev.weaponKind === 'tuning_fork'
+                ? 0x4ade80
+                : ev.heavy
+                  ? 0xf59e0b
+                  : 0x93c5fd;
+
+        if (ev.shape === 'rect') {
+          this.spawnBeamRect(ev.x, ev.z, ev.angle, ev.reach, Math.max(0.35, ev.width * 0.5), color, 0.22, 0.85 * allyDim);
+        } else if (ev.shape === 'circle') {
+          this.spawnRingWave(ev.targetX, ev.targetZ, ev.reach, color, 0.28, 0.82 * allyDim);
+        } else {
+          this.spawnSlashFan(ev.x, ev.z, ev.angle, ev.reach, ev.arcDeg, color, ev.heavy ? 0.24 : 0.14, 0.85 * allyDim);
+        }
         break;
       }
       case 'hit': {
-        // ห้ามแสดงแสงกระแทกหรือเลขดาเมจถ้าฟาดพลาด — แสดงเฉพาะเมื่อมี hit event จริง!
         const sparkColor = ev.blockedFront ? 0x94a3b8 : ev.isTraceReplay ? 0x38bdf8 : ev.material === 'metal' ? 0xfbbf24 : 0xf97316;
-        this.spawnSparks(ev.x, 1.15, ev.z, ev.heavy ? 14 : 7, sparkColor, ev.heavy ? 5.6 : 3.6);
-        const label = ev.blockedFront ? `${ev.damage} (กันหน้า)` : ev.isTraceReplay ? `Q ${ev.damage}!` : String(ev.damage);
-        const hex = ev.blockedFront ? '#cbd5e1' : ev.isTraceReplay ? '#38bdf8' : ev.heavy ? '#facc15' : '#ffffff';
-        this.spawnLabel(ev.x, 2.05, ev.z, label, hex, ev.heavy || ev.isTraceReplay);
+        if (!isAllyEv || !allyVfxReduced) {
+          this.spawnSparks(ev.x, 1.15, ev.z, ev.heavy ? 14 : 7, sparkColor, ev.heavy ? 5.6 : 3.6);
+        }
+        const label = ev.blockedFront
+          ? `${ev.damage} (กันหน้า)`
+          : ev.isReflect
+            ? `สะท้อน ${ev.damage}!`
+            : ev.isTraceReplay
+              ? `Q ${ev.damage}!`
+              : String(ev.damage);
+        const hex = ev.blockedFront
+          ? '#cbd5e1'
+          : ev.isReflect
+            ? '#fb923c'
+            : ev.isTraceReplay
+              ? '#38bdf8'
+              : ev.heavy
+                ? '#facc15'
+                : '#ffffff';
+        this.spawnLabel(ev.x, 2.05, ev.z, label, hex, ev.heavy || ev.isTraceReplay || Boolean(ev.isReflect));
+        break;
+      }
+      case 'parryCounter': {
+        this.spawnRingWave(ev.x, ev.z, 2.8, 0xfacc15, 0.34, 0.92 * allyDim);
+        this.spawnLabel(ev.x, 2.35, ev.z, `รับแล้วคืน! +${ev.restoredStamina} ST`, '#facc15', true);
+        break;
+      }
+      case 'partyHeal': {
+        this.spawnRingWave(ev.x, ev.z, ev.radius, 0x4ade80, 0.42, 0.78 * allyDim);
+        this.spawnLabel(ev.x, 2.4, ev.z, `+${ev.amount} HP`, '#4ade80', true);
+        break;
+      }
+      case 'partyShield': {
+        this.spawnRingWave(ev.x, ev.z, ev.radius, 0x38bdf8, 0.42, 0.78 * allyDim);
+        this.spawnLabel(ev.x, 2.4, ev.z, `โล่คลื่น +${ev.amount}`, '#38bdf8', true);
+        break;
+      }
+      case 'tauntPulse': {
+        this.spawnRingWave(ev.x, ev.z, ev.radius, 0xf97316, 0.36, 0.75 * allyDim);
+        this.spawnLabel(ev.x, 2.35, ev.z, 'เรียกสายตา!', '#fb923c', true);
+        break;
+      }
+      case 'spikesRecalled': {
+        const ang = Math.atan2(ev.toZ - ev.fromZ, ev.toX - ev.fromX);
+        const len = Math.hypot(ev.toX - ev.fromX, ev.toZ - ev.fromZ);
+        this.spawnBeamRect(ev.fromX, ev.fromZ, ang, len, 1.3, 0x38bdf8, 0.32, 0.88 * allyDim);
         break;
       }
       case 'interrupt': {
@@ -139,38 +197,30 @@ export class NfVfxLayer {
         break;
       }
       case 'playerHurt': {
-        this.spawnLabel(ev.x, 2.15, ev.z, `-${ev.damage}`, '#fb7185', true);
+        this.spawnLabel(ev.x, 2.15, ev.z, ev.blocked ? `กัน -${ev.damage}` : `-${ev.damage}`, ev.blocked ? '#38bdf8' : '#fb7185', true);
         break;
       }
       case 'dash': {
-        this.spawnSparks(ev.x, 0.5, ev.z, 8, 0x38bdf8, 3.2);
+        if (!isAllyEv || !allyVfxReduced) this.spawnSparks(ev.x, 0.5, ev.z, 8, 0x38bdf8, 3.2);
         break;
       }
       case 'traceFired': {
-        this.spawnSlashFan(ev.x, ev.z, ev.angle, ev.reach, ev.arcDeg, 0x38bdf8, 0.32);
-        this.spawnSlashFan(ev.x, ev.z, ev.angle, ev.reach * 0.92, ev.arcDeg, 0xf59e0b, 0.26);
-        this.spawnSparks(ev.x, 0.85, ev.z, 18, 0xf59e0b, 6.2);
+        if (ev.shape === 'rect') {
+          this.spawnBeamRect(ev.x, ev.z, ev.angle, ev.reach, ev.width, 0x38bdf8, 0.32, 0.9);
+        } else if (ev.shape === 'circle') {
+          this.spawnRingWave(ev.x, ev.z, ev.reach, 0x38bdf8, 0.34, 0.9);
+        } else {
+          this.spawnSlashFan(ev.x, ev.z, ev.angle, ev.reach, ev.arcDeg, 0x38bdf8, 0.32, 0.9);
+          this.spawnSlashFan(ev.x, ev.z, ev.angle, ev.reach * 0.92, ev.arcDeg, 0xf59e0b, 0.26, 0.85);
+        }
+        this.spawnSparks(ev.x, 0.85, ev.z, 16, 0xf59e0b, 6.0);
         break;
       }
       case 'bossRailBlast': {
-        // คลื่นขบวนรถไฟผีพุ่งผ่านแนวราง!
-        const geo = new THREE.PlaneGeometry(ev.width, ev.length);
-        geo.rotateX(-Math.PI / 2);
-        const mat = new THREE.MeshBasicMaterial({
-          color: ev.isEcho ? 0xf59e0b : 0xf43f5e,
-          transparent: true,
-          opacity: 0.88,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false
-        });
-        const mesh = new THREE.Mesh(geo, mat);
+        // คำเตือน/คลื่นโจมตีศัตรูแสดงชัด 100% เสมอ (ไม่ถูกลดโดย allyVfxReduced!)
+        this.spawnBeamRect(ev.x, ev.z, ev.angle, ev.length, ev.width, ev.isEcho ? 0xf59e0b : 0xf43f5e, 0.36, 0.9);
         const midX = ev.x + Math.cos(ev.angle) * ev.length * 0.5;
         const midZ = ev.z + Math.sin(ev.angle) * ev.length * 0.5;
-        mesh.position.set(midX, 0.35, midZ);
-        mesh.rotation.y = worldAngleToYaw(ev.angle);
-        this.root.add(mesh);
-        this.arcs.push({ mesh, life: 0.36, maxLife: 0.36, spin: 0 });
         this.spawnSparks(midX, 0.9, midZ, 22, ev.isEcho ? 0xf59e0b : 0xf43f5e, 7.5);
         break;
       }
@@ -184,33 +234,63 @@ export class NfVfxLayer {
         this.spawnLabel(ev.x, 2.3, ev.z, 'เปิดทางลัดแล้ว!', '#4ade80', true);
         break;
       }
-      case 'levelUp': {
-        this.spawnLabel(0, 0, 0, '', '#facc15', true); // แจ้งผ่าน HUD + SFX
-        break;
-      }
       default:
         break;
     }
   }
 
-  private spawnSlashFan(x: number, z: number, angle: number, reach: number, arcDeg: number, color: number, duration: number): void {
+  private spawnSlashFan(x: number, z: number, angle: number, reach: number, arcDeg: number, color: number, duration: number, opacity: number): void {
     const rad = (arcDeg * Math.PI) / 180;
     const geo = new THREE.RingGeometry(reach * 0.62, reach, 22, 1, -rad * 0.5, rad);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.85,
+      opacity,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(x, 1.02, z);
-    // RingGeometry มุม 0 ชี้ +X; หมุนรอบ Y เป็น -angle เพื่อตรงกับ (cos(angle), sin(angle))
     mesh.rotation.y = -angle;
     this.root.add(mesh);
-    this.arcs.push({ mesh, life: duration, maxLife: duration, spin: 0.8 });
+    this.arcs.push({ mesh, life: duration, maxLife: duration, spin: 0.8, baseOpacity: opacity });
+  }
+
+  private spawnBeamRect(x: number, z: number, angle: number, length: number, width: number, color: number, duration: number, opacity: number): void {
+    const geo = new THREE.PlaneGeometry(width, length);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x + Math.cos(angle) * length * 0.5, 0.95, z + Math.sin(angle) * length * 0.5);
+    mesh.rotation.y = worldAngleToYaw(angle);
+    this.root.add(mesh);
+    this.arcs.push({ mesh, life: duration, maxLife: duration, spin: 0, baseOpacity: opacity });
+  }
+
+  private spawnRingWave(x: number, z: number, radius: number, color: number, duration: number, opacity: number): void {
+    const geo = new THREE.RingGeometry(radius * 0.72, radius, 28);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, 0.25, z);
+    this.root.add(mesh);
+    this.arcs.push({ mesh, life: duration, maxLife: duration, spin: 0.4, baseOpacity: opacity });
   }
 
   private spawnSparks(x: number, y: number, z: number, count: number, color: number, maxSpd: number): void {
@@ -242,22 +322,22 @@ export class NfVfxLayer {
   private spawnLabel(x: number, y: number, z: number, text: string, colorHex: string, big: boolean): void {
     if (!text) return;
     const canvas = document.createElement('canvas');
-    canvas.width = 280;
+    canvas.width = 300;
     canvas.height = 84;
     const ctx = canvas.getContext('2d')!;
-    ctx.font = `800 ${big ? 38 : 30}px "Kanit", "Orbitron", sans-serif`;
+    ctx.font = `800 ${big ? 36 : 28}px "Kanit", "Orbitron", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 7;
     ctx.strokeStyle = 'rgba(5, 8, 16, 0.92)';
-    ctx.strokeText(text, 140, 44);
+    ctx.strokeText(text, 150, 44);
     ctx.fillStyle = colorHex;
-    ctx.fillText(text, 140, 44);
+    ctx.fillText(text, 150, 44);
 
     const tex = new THREE.CanvasTexture(canvas);
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     const sprite = new THREE.Sprite(mat);
-    const sx = big ? 2.15 : 1.7;
+    const sx = big ? 2.25 : 1.75;
     const sy = big ? 0.65 : 0.52;
     sprite.scale.set(sx, sy, 1);
     sprite.position.set(x, y, z);
@@ -265,9 +345,9 @@ export class NfVfxLayer {
     this.labels.push({ sprite, vy: 1.35, life: 0.72, maxLife: 0.72, sx, sy });
   }
 
-  // วาด "รอยเสียง [Q]" ด้วยเส้นประ + 3 ขีดนับถอยหลัง (ต่างจากพื้นที่อันตรายศัตรูอย่างสิ้นเชิง!)
-  public syncSoundTrace(trace: SoundTraceState | null, time: number): void {
-    const clearTrace = () => {
+  // วาดรอยเสียง [Q] ครบทุกรูปทรง (fan / rect / circle) พร้อมเส้นประและ 3 ขีดนับถอยหลัง!
+  public syncSoundTraces(traces: readonly SoundTraceState[], time: number): void {
+    const clear = () => {
       while (this.traceGroup.children.length > 0) {
         const c = this.traceGroup.children[0];
         this.traceGroup.remove(c);
@@ -281,155 +361,231 @@ export class NfVfxLayer {
       }
     };
 
-    if (!trace || trace.consumed) {
-      if (this.lastTraceSig !== '') {
-        clearTrace();
-        this.lastTraceSig = '';
+    const active = traces.filter((t) => !t.consumed);
+    const sig = active
+      .map((t) => `${t.id}:${Math.max(1, Math.min(3, Math.ceil((t.remaining / t.maxDuration) * 3)))}:${t.armed ? 1 : 0}:${t.sharedWithParty ? 1 : 0}`)
+      .join('|');
+
+    if (sig !== this.lastTracesSig) {
+      clear();
+      this.lastTracesSig = sig;
+
+      for (const trace of active) {
+        const ticksLeft = Math.max(1, Math.min(3, Math.ceil((trace.remaining / trace.maxDuration) * 3)));
+        const color = trace.armed ? 0x38bdf8 : trace.sharedWithParty ? 0xf59e0b : 0xfacc15;
+
+        let cx = trace.x;
+        let cz = trace.z;
+
+        if (trace.shape === 'rect') {
+          const hw = Math.max(0.4, trace.width * 0.5);
+          const len = trace.reach;
+          const fillGeo = new THREE.PlaneGeometry(trace.width, len);
+          fillGeo.rotateX(-Math.PI / 2);
+          const fill = new THREE.Mesh(
+            fillGeo,
+            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: trace.armed ? 0.3 : 0.14, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+          );
+          cx = trace.x + Math.cos(trace.angle) * len * 0.5;
+          cz = trace.z + Math.sin(trace.angle) * len * 0.5;
+          fill.position.set(cx, 0.07, cz);
+          fill.rotation.y = worldAngleToYaw(trace.angle);
+          this.traceGroup.add(fill);
+
+          const pts = [
+            new THREE.Vector3(-hw, 0, -len * 0.5),
+            new THREE.Vector3(hw, 0, -len * 0.5),
+            new THREE.Vector3(hw, 0, len * 0.5),
+            new THREE.Vector3(-hw, 0, len * 0.5),
+            new THREE.Vector3(-hw, 0, -len * 0.5)
+          ];
+          const line = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineDashedMaterial({ color, dashSize: 0.36, gapSize: 0.22, transparent: true, opacity: 0.95 })
+          );
+          line.computeLineDistances();
+          line.position.set(cx, 0.1, cz);
+          line.rotation.y = worldAngleToYaw(trace.angle);
+          this.traceGroup.add(line);
+        } else if (trace.shape === 'circle') {
+          const fillGeo = new THREE.CircleGeometry(trace.reach, 28);
+          fillGeo.rotateX(-Math.PI / 2);
+          const fill = new THREE.Mesh(
+            fillGeo,
+            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: trace.armed ? 0.3 : 0.14, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+          );
+          fill.position.set(trace.x, 0.07, trace.z);
+          this.traceGroup.add(fill);
+
+          const pts: THREE.Vector3[] = [];
+          for (let i = 0; i <= 28; i++) {
+            const a = (i / 28) * Math.PI * 2;
+            pts.push(new THREE.Vector3(Math.cos(a) * trace.reach, 0, Math.sin(a) * trace.reach));
+          }
+          const line = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineDashedMaterial({ color, dashSize: 0.34, gapSize: 0.2, transparent: true, opacity: 0.95 })
+          );
+          line.computeLineDistances();
+          line.position.set(trace.x, 0.1, trace.z);
+          this.traceGroup.add(line);
+        } else {
+          const rad = (trace.arcDeg * Math.PI) / 180;
+          const half = rad * 0.5;
+          const fillGeo = new THREE.CircleGeometry(trace.reach, 24, -half, rad);
+          fillGeo.rotateX(-Math.PI / 2);
+          const fill = new THREE.Mesh(
+            fillGeo,
+            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: trace.armed ? 0.28 : 0.12, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+          );
+          fill.position.set(trace.x, 0.07, trace.z);
+          fill.rotation.y = -trace.angle;
+          this.traceGroup.add(fill);
+
+          const pts: THREE.Vector3[] = [new THREE.Vector3(0, 0, 0)];
+          for (let i = 0; i <= 22; i++) {
+            const a = -half + (rad * i) / 22;
+            pts.push(new THREE.Vector3(Math.cos(a) * trace.reach, 0, -Math.sin(a) * trace.reach));
+          }
+          pts.push(new THREE.Vector3(0, 0, 0));
+          const line = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineDashedMaterial({ color, dashSize: 0.32, gapSize: 0.2, transparent: true, opacity: 0.95 })
+          );
+          line.computeLineDistances();
+          line.position.set(trace.x, 0.1, trace.z);
+          line.rotation.y = -trace.angle;
+          this.traceGroup.add(line);
+          cx = trace.x + Math.cos(trace.angle) * (trace.reach * 0.52);
+          cz = trace.z + Math.sin(trace.angle) * (trace.reach * 0.52);
+        }
+
+        // 3 ขีดนับถอยหลัง
+        for (let i = 0; i < 3; i++) {
+          const on = i < ticksLeft;
+          const bar = new THREE.Mesh(
+            new THREE.BoxGeometry(0.42, 0.08, 0.14),
+            new THREE.MeshBasicMaterial({ color: on ? (trace.armed ? 0x38bdf8 : 0xfacc15) : 0x334155, transparent: true, opacity: on ? 0.95 : 0.35 })
+          );
+          const offset = (i - 1) * 0.56;
+          bar.position.set(cx - Math.sin(trace.angle) * offset, 0.22, cz + Math.cos(trace.angle) * offset);
+          bar.rotation.y = -trace.angle;
+          this.traceGroup.add(bar);
+        }
       }
-      return;
     }
 
-    const ticksLeft = Math.max(1, Math.min(3, Math.ceil((trace.remaining / trace.maxDuration) * 3)));
-    const sig = `${trace.id}:${ticksLeft}:${trace.armed ? 1 : 0}`;
-    if (sig !== this.lastTraceSig) {
-      clearTrace();
-      this.lastTraceSig = sig;
+    const anyArmed = active.some((t) => t.armed);
+    this.traceGroup.position.y = anyArmed ? Math.sin(time * 36) * 0.04 : 0;
+  }
 
-      const color = trace.armed ? 0x38bdf8 : 0xf59e0b;
-      const rad = (trace.arcDeg * Math.PI) / 180;
-      const half = rad * 0.5;
+  // วาดสายสะดุดหมุดแม่เหล็ก (สกิล 3 เครื่องยิงหมุด)
+  public syncTripwires(wires: readonly TripwireZone[]): void {
+    const sig = wires.map((w) => w.id).join('|');
+    if (sig === this.lastWireSig) return;
+    this.lastWireSig = sig;
 
-      // พื้นโปร่งแสงบางๆ ภายในแนวรอยเสียง
-      const fillGeo = new THREE.CircleGeometry(trace.reach, 24, -half, rad);
-      fillGeo.rotateX(-Math.PI / 2);
-      const fill = new THREE.Mesh(
-        fillGeo,
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: trace.armed ? 0.28 : 0.12,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false
-        })
-      );
-      fill.position.set(trace.x, 0.07, trace.z);
-      fill.rotation.y = -trace.angle;
-      this.traceGroup.add(fill);
-
-      // ขอบเส้นประรอบรูปพัด (Dashed Border!)
-      const pts: THREE.Vector3[] = [new THREE.Vector3(0, 0, 0)];
-      const segs = 22;
-      for (let i = 0; i <= segs; i++) {
-        const a = -half + (rad * i) / segs;
-        pts.push(new THREE.Vector3(Math.cos(a) * trace.reach, 0, -Math.sin(a) * trace.reach));
-      }
-      pts.push(new THREE.Vector3(0, 0, 0));
-
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-      const lineMat = new THREE.LineDashedMaterial({
-        color,
-        dashSize: 0.32,
-        gapSize: 0.2,
-        transparent: true,
-        opacity: 0.95
+    while (this.wireGroup.children.length > 0) {
+      const c = this.wireGroup.children[0];
+      this.wireGroup.remove(c);
+      c.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
+          o.geometry.dispose();
+          (o.material as THREE.Material).dispose();
+        }
       });
-      const line = new THREE.Line(lineGeo, lineMat);
-      line.computeLineDistances();
-      line.position.set(trace.x, 0.1, trace.z);
-      line.rotation.y = -trace.angle;
-      this.traceGroup.add(line);
-
-      // ขีดนับถอยหลัง 3 ขีดวางเรียงเด่นกลางรอยเสียง!
-      const cx = trace.x + Math.cos(trace.angle) * (trace.reach * 0.52);
-      const cz = trace.z + Math.sin(trace.angle) * (trace.reach * 0.52);
-      for (let i = 0; i < 3; i++) {
-        const active = i < ticksLeft;
-        const bar = new THREE.Mesh(
-          new THREE.BoxGeometry(0.42, 0.08, 0.14),
-          new THREE.MeshBasicMaterial({
-            color: active ? (trace.armed ? 0x38bdf8 : 0xfacc15) : 0x334155,
-            transparent: true,
-            opacity: active ? 0.95 : 0.35
-          })
-        );
-        const offset = (i - 1) * 0.56;
-        bar.position.set(cx - Math.sin(trace.angle) * offset, 0.22, cz + Math.cos(trace.angle) * offset);
-        bar.rotation.y = -trace.angle;
-        this.traceGroup.add(bar);
-      }
     }
 
-    // เต้นเป็นจังหวะเมื่อกด Q เตือน 0.4 วิ
-    if (trace.armed) {
-      this.traceGroup.position.y = Math.sin(time * 36) * 0.04;
-    } else {
-      this.traceGroup.position.y = 0;
+    for (const w of wires) {
+      const pinGeo = new THREE.CylinderGeometry(0.1, 0.14, 0.65, 8);
+      const pinMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.9 });
+      const pA = new THREE.Mesh(pinGeo, pinMat);
+      pA.position.set(w.ax, 0.32, w.az);
+      this.wireGroup.add(pA);
+
+      const pB = new THREE.Mesh(pinGeo.clone(), pinMat.clone());
+      pB.position.set(w.bx, 0.32, w.bz);
+      this.wireGroup.add(pB);
+
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(w.ax, 0.42, w.az),
+          new THREE.Vector3(w.bx, 0.42, w.bz)
+        ]),
+        new THREE.LineBasicMaterial({ color: 0x38bdf8 })
+      );
+      this.wireGroup.add(line);
     }
   }
 
-  // วาดพื้นที่อันตรายศัตรู (ลายเฉียงทึบสีแดง + รางรถไฟของบอส)
   public syncTelegraphs(telegraphs: readonly DangerTelegraph[]): void {
-    while (this.telegraphGroup.children.length > 0) {
-      const c = this.telegraphGroup.children[0];
-      this.telegraphGroup.remove(c);
-      if (c instanceof THREE.Mesh) {
-        c.geometry.dispose();
-        (c.material as THREE.Material).dispose();
+    const activeIds = new Set<string>();
+
+    for (const tg of telegraphs) {
+      activeIds.add(tg.id);
+      const p = Math.min(1, tg.elapsed / Math.max(0.01, tg.duration));
+      const isRail = tg.sourceEnemyId === 'boss_stationmaster' || Boolean(tg.isBossEcho);
+      let mesh = this.telegraphMeshes.get(tg.id);
+
+      if (!mesh) {
+        if (tg.shape === 'rect') {
+          const geo = new THREE.PlaneGeometry(tg.width, tg.length);
+          geo.rotateX(-Math.PI / 2);
+          const mat = new THREE.MeshBasicMaterial({
+            map: isRail ? this.railHatchTex : this.dangerHatchTex,
+            color: tg.isBossEcho ? 0xf59e0b : 0xffffff,
+            transparent: true,
+            opacity: 0.48 + p * 0.45,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(
+            tg.x + Math.cos(tg.angle) * tg.length * 0.5,
+            0.08,
+            tg.z + Math.sin(tg.angle) * tg.length * 0.5
+          );
+          mesh.rotation.y = worldAngleToYaw(tg.angle);
+        } else if (tg.shape === 'fan') {
+          const rad = (120 * Math.PI) / 180;
+          const geo = new THREE.CircleGeometry(tg.radius, 20, -rad * 0.5, rad);
+          geo.rotateX(-Math.PI / 2);
+          const mat = new THREE.MeshBasicMaterial({
+            map: this.dangerHatchTex,
+            transparent: true,
+            opacity: 0.45 + p * 0.45,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(tg.x, 0.08, tg.z);
+          mesh.rotation.y = -tg.angle;
+        } else {
+          const geo = new THREE.CircleGeometry(tg.radius, 24);
+          geo.rotateX(-Math.PI / 2);
+          const mat = new THREE.MeshBasicMaterial({
+            map: this.dangerHatchTex,
+            transparent: true,
+            opacity: 0.45 + p * 0.45,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          });
+          mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(tg.x, 0.08, tg.z);
+        }
+        this.telegraphGroup.add(mesh);
+        this.telegraphMeshes.set(tg.id, mesh);
+      } else {
+        (mesh.material as THREE.MeshBasicMaterial).opacity = (tg.shape === 'rect' ? 0.48 : 0.45) + p * 0.45;
       }
     }
 
-    for (const tg of telegraphs) {
-      const p = Math.min(1, tg.elapsed / Math.max(0.01, tg.duration));
-      const isRail = tg.sourceEnemyId === 'boss_stationmaster' || Boolean(tg.isBossEcho);
-
-      if (tg.shape === 'rect') {
-        const geo = new THREE.PlaneGeometry(tg.width, tg.length);
-        geo.rotateX(-Math.PI / 2);
-        const mat = new THREE.MeshBasicMaterial({
-          map: isRail ? this.railHatchTex : this.dangerHatchTex,
-          color: tg.isBossEcho ? 0xf59e0b : 0xffffff,
-          transparent: true,
-          opacity: 0.48 + p * 0.45,
-          side: THREE.DoubleSide,
-          depthWrite: false
-        });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(
-          tg.x + Math.cos(tg.angle) * tg.length * 0.5,
-          0.08,
-          tg.z + Math.sin(tg.angle) * tg.length * 0.5
-        );
-        mesh.rotation.y = worldAngleToYaw(tg.angle);
-        this.telegraphGroup.add(mesh);
-      } else if (tg.shape === 'fan') {
-        const rad = (120 * Math.PI) / 180;
-        const geo = new THREE.CircleGeometry(tg.radius, 20, -rad * 0.5, rad);
-        geo.rotateX(-Math.PI / 2);
-        const mat = new THREE.MeshBasicMaterial({
-          map: this.dangerHatchTex,
-          transparent: true,
-          opacity: 0.45 + p * 0.45,
-          side: THREE.DoubleSide,
-          depthWrite: false
-        });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(tg.x, 0.08, tg.z);
-        mesh.rotation.y = -tg.angle;
-        this.telegraphGroup.add(mesh);
-      } else {
-        const geo = new THREE.CircleGeometry(tg.radius, 24);
-        geo.rotateX(-Math.PI / 2);
-        const mat = new THREE.MeshBasicMaterial({
-          map: this.dangerHatchTex,
-          transparent: true,
-          opacity: 0.45 + p * 0.45,
-          side: THREE.DoubleSide,
-          depthWrite: false
-        });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(tg.x, 0.08, tg.z);
-        this.telegraphGroup.add(mesh);
+    for (const [id, mesh] of this.telegraphMeshes) {
+      if (!activeIds.has(id)) {
+        this.telegraphGroup.remove(mesh);
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+        this.telegraphMeshes.delete(id);
       }
     }
   }
@@ -456,7 +612,7 @@ export class NfVfxLayer {
       }
       const t = 1 - a.life / a.maxLife;
       if (a.spin > 0) a.mesh.rotation.y += a.spin * dt;
-      (a.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.88;
+      (a.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * a.baseOpacity;
       return true;
     });
 

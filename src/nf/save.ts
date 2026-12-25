@@ -1,5 +1,4 @@
-// ระบบบันทึกและโหลดความคืบหน้าในเครื่อง (LocalStorage แยกคีย์เฉพาะ "คืนคลื่นซ้อน")
-// บันทึก: ชื่อ, รูปลักษณ์, เลเวล, EXP, แต้มสถานะ, ทักษะที่เลือก, อุปกรณ์สวมใส่, ของในกระเป๋า, ภารกิจ และธงโลก
+// ระบบบันทึกและโหลดความคืบหน้าในเครื่อง + เซิร์ฟเวอร์ (Version 1 compatible)
 
 import { syncPlayerDerivedCaps } from './combat';
 import type {
@@ -32,6 +31,8 @@ export interface SavePayloadV1 {
   questStage: QuestStage;
   flags: WorldFlags;
   screenShakeEnabled: boolean;
+  allyVfxReduced?: boolean;
+  shareTraceWithParty?: boolean;
 }
 
 export function serializeWorldSave(state: WorldState): string {
@@ -55,7 +56,9 @@ export function serializeWorldSave(state: WorldState): string {
       ...state.flags,
       rewardedStages: [...state.flags.rewardedStages]
     },
-    screenShakeEnabled: state.screenShakeEnabled
+    screenShakeEnabled: state.screenShakeEnabled,
+    allyVfxReduced: state.allyVfxReduced,
+    shareTraceWithParty: p.shareTraceWithParty
   };
   return JSON.stringify(payload);
 }
@@ -96,6 +99,12 @@ export function applySerializedSave(state: WorldState, rawJson: string): boolean
       p.inventory = parsed.inventory
         .filter((e) => e && typeof e.itemId === 'string' && typeof e.qty === 'number' && e.qty > 0)
         .map((e) => ({ itemId: e.itemId, qty: Math.floor(e.qty) }));
+      // ให้เซฟเก่าจาก Phase 1 ได้รับอาวุธอีก 3 สายของ Phase 2 ในกระเป๋าอัตโนมัติด้วย!
+      for (const wId of ['weapon_rail_spike', 'weapon_wheel_shield', 'weapon_tuning_fork']) {
+        if (!p.inventory.some((e) => e.itemId === wId)) {
+          p.inventory.push({ itemId: wId, qty: 1 });
+        }
+      }
     }
     if (parsed.questStage) {
       state.questStage = parsed.questStage;
@@ -110,15 +119,28 @@ export function applySerializedSave(state: WorldState, rawJson: string): boolean
     if (typeof parsed.screenShakeEnabled === 'boolean') {
       state.screenShakeEnabled = parsed.screenShakeEnabled;
     }
+    if (typeof parsed.allyVfxReduced === 'boolean') {
+      state.allyVfxReduced = parsed.allyVfxReduced;
+    }
+    if (typeof parsed.shareTraceWithParty === 'boolean') {
+      p.shareTraceWithParty = parsed.shareTraceWithParty;
+    }
 
     syncPlayerDerivedCaps(p);
     p.hp = p.maxHp;
     p.stamina = p.maxStamina;
 
-    // ถ้าบอสเคยถูกปราบไปแล้วในเซฟนี้ ให้คงสถานะบอสตายไว้
     if (state.flags.bossDefeated) {
       for (const e of state.enemies) {
-        if (e.archetype === 'boss_stationmaster') {
+        if (e.archetype === 'boss_stationmaster' || e.archetype === 'boss_speaker') {
+          e.hp = 0;
+          e.aiPhase = 'dead';
+        }
+      }
+    }
+    if (state.flags.pierBossDefeated) {
+      for (const e of state.enemies) {
+        if (e.archetype === 'pier_crane_boss') {
           e.hp = 0;
           e.aiPhase = 'dead';
         }
@@ -136,7 +158,7 @@ export function saveWorldToLocalStorage(state: WorldState): void {
     if (typeof localStorage === 'undefined') return;
     localStorage.setItem(NF_SAVE_STORAGE_KEY, serializeWorldSave(state));
   } catch {
-    // ละเว้นกรณีเบราว์เซอร์บล็อก storage
+    // ignore
   }
 }
 

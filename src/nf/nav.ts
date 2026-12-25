@@ -1,13 +1,15 @@
 // ระบบชนกำแพง (Circle vs AABB Slide) และ A* Pathfinding คลิกพื้นเดินอ้อมสิ่งกีดขวาง
-// ป้องกันการเดินหรือ Dash ทะลุกำแพง 100% และรองรับประตูทางลัดที่เปิด-ปิดได้ตามสถานะเบรกเกอร์
+// รองรับประตูทางลัดตลาด (breakerFlipped) และทางเดินไม้ระดับต่ำท่าเรือที่เปลี่ยนตามระดับน้ำ (tideHigh)!
 
 import { WORLD_BOUNDS, WORLD_OBSTACLES } from './data/mapData';
 import type { Aabb2D, Vec2 } from './types';
 
-export function getActiveObstacles(breakerFlipped: boolean): Aabb2D[] {
+export function getActiveObstacles(breakerFlipped: boolean, tideHigh = false): Aabb2D[] {
   const out: Aabb2D[] = [];
   for (const ob of WORLD_OBSTACLES) {
     if (ob.isShortcutGate && breakerFlipped) continue;
+    // ทางเดินไม้ระดับต่ำจะกลายเป็นสิ่งกีดขวางเฉพาะตอนน้ำขึ้น (tideHigh === true) เท่านั้น!
+    if (ob.isTidalSubmerged && !tideHigh) continue;
     out.push(ob);
   }
   return out;
@@ -20,17 +22,17 @@ export function clampToWorld(x: number, z: number, radius: number): Vec2 {
   };
 }
 
-// ดันวงกลมออกจากกล่อง AABB ทุกใบแบบละเอียด ป้องกันการแทรกหรือทะลุกำแพง
 export function resolveCircleObstacles(
   x: number,
   z: number,
   radius: number,
-  breakerFlipped: boolean
+  breakerFlipped: boolean,
+  tideHigh = false
 ): Vec2 {
   const clamped = clampToWorld(x, z, radius);
   let px = clamped.x;
   let pz = clamped.z;
-  const obs = getActiveObstacles(breakerFlipped);
+  const obs = getActiveObstacles(breakerFlipped, tideHigh);
 
   for (let pass = 0; pass < 3; pass++) {
     for (const ob of obs) {
@@ -47,7 +49,6 @@ export function resolveCircleObstacles(
           px += (dx / dist) * push;
           pz += (dz / dist) * push;
         } else {
-          // ศูนย์กลางหลุดเข้าไปในกล่อง: ผลักออกทางขอบที่ใกล้ที่สุด
           const dLeft = Math.abs(px - ob.minX);
           const dRight = Math.abs(ob.maxX - px);
           const dTop = Math.abs(pz - ob.minZ);
@@ -65,17 +66,17 @@ export function resolveCircleObstacles(
   return clampToWorld(px, pz, radius);
 }
 
-// เคลื่อนแบบแบ่งช่วงย่อย (Sub-stepping) กัน Dash หรือความเร็วสูงทะลุกำแพงบาง
 export function moveWithCollision(
   x: number,
   z: number,
   dx: number,
   dz: number,
   radius: number,
-  breakerFlipped: boolean
+  breakerFlipped: boolean,
+  tideHigh = false
 ): Vec2 {
   const totalDist = Math.hypot(dx, dz);
-  if (totalDist < 1e-6) return resolveCircleObstacles(x, z, radius, breakerFlipped);
+  if (totalDist < 1e-6) return resolveCircleObstacles(x, z, radius, breakerFlipped, tideHigh);
 
   const steps = Math.max(1, Math.ceil(totalDist / (radius * 0.45)));
   const stepX = dx / steps;
@@ -84,26 +85,56 @@ export function moveWithCollision(
   let cz = z;
 
   for (let i = 0; i < steps; i++) {
-    const next = resolveCircleObstacles(cx + stepX, cz + stepZ, radius, breakerFlipped);
+    const next = resolveCircleObstacles(cx + stepX, cz + stepZ, radius, breakerFlipped, tideHigh);
     cx = next.x;
     cz = next.z;
   }
   return { x: cx, z: cz };
 }
 
-// ตรวจว่ามีเส้นตรงโล่งระหว่าง 2 จุดไหม (ใช้ตรวจ Line-of-Sight และปรับเส้นทางให้เรียบ)
+// หาระยะยิงสูงสุดก่อนชนกำแพงจริง (สำหรับกระสุนเครื่องยิงหมุดแม่เหล็กที่ต้องหยุดที่กำแพง!)
+export function raycastObstaclesDistance(
+  ox: number,
+  oz: number,
+  angle: number,
+  maxDist: number,
+  breakerFlipped: boolean,
+  tideHigh = false
+): number {
+  const obs = getActiveObstacles(breakerFlipped, tideHigh);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const step = 0.25;
+  for (let d = step; d <= maxDist; d += step) {
+    const px = ox + cos * d;
+    const pz = oz + sin * d;
+    if (px < WORLD_BOUNDS.minX || px > WORLD_BOUNDS.maxX || pz < WORLD_BOUNDS.minZ || pz > WORLD_BOUNDS.maxZ) {
+      return Math.max(0.2, d - step);
+    }
+    for (const ob of obs) {
+      // กระสุนข้ามร่องน้ำได้ หยุดเฉพาะกำแพง/แผง/โกดัง (ไม่หยุดที่ร่องน้ำหรือทางเดินจมน้ำ)
+      if (ob.isTidalSubmerged || ob.id.startsWith('pier_water_gap')) continue;
+      if (px >= ob.minX && px <= ob.maxX && pz >= ob.minZ && pz <= ob.maxZ) {
+        return Math.max(0.2, d - step);
+      }
+    }
+  }
+  return maxDist;
+}
+
 export function hasLineOfSight(
   ax: number,
   az: number,
   bx: number,
   bz: number,
   radius: number,
-  breakerFlipped: boolean
+  breakerFlipped: boolean,
+  tideHigh = false
 ): boolean {
   const dist = Math.hypot(bx - ax, bz - az);
   if (dist < 0.05) return true;
   const steps = Math.max(2, Math.ceil(dist / 0.35));
-  const obs = getActiveObstacles(breakerFlipped);
+  const obs = getActiveObstacles(breakerFlipped, tideHigh);
 
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
@@ -123,7 +154,7 @@ export function hasLineOfSight(
   return true;
 }
 
-// ===== Grid A* Pathfinding (ความละเอียด 0.85m ครอบคลุมทั้ง 3 โซน) =====
+// ===== Grid A* Pathfinding ครอบคลุมครบ 4 โซน (100m × 30m) =====
 const CELL_SIZE = 0.85;
 const GRID_COLS = Math.ceil((WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX) / CELL_SIZE);
 const GRID_ROWS = Math.ceil((WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ) / CELL_SIZE);
@@ -159,19 +190,18 @@ export function findPath(
   goalX: number,
   goalZ: number,
   radius: number,
-  breakerFlipped: boolean
+  breakerFlipped: boolean,
+  tideHigh = false
 ): Vec2[] {
-  const safeGoal = resolveCircleObstacles(goalX, goalZ, radius, breakerFlipped);
-  // ถ้าเดินตรงไปได้โดยไม่ติดอะไรเลย ส่งปลายทางตรงๆ
-  if (hasLineOfSight(startX, startZ, safeGoal.x, safeGoal.z, radius, breakerFlipped)) {
+  const safeGoal = resolveCircleObstacles(goalX, goalZ, radius, breakerFlipped, tideHigh);
+  if (hasLineOfSight(startX, startZ, safeGoal.x, safeGoal.z, radius, breakerFlipped, tideHigh)) {
     return [safeGoal];
   }
 
-  const obs = getActiveObstacles(breakerFlipped);
+  const obs = getActiveObstacles(breakerFlipped, tideHigh);
   const startCell = worldToCell(startX, startZ);
   let goalCell = worldToCell(safeGoal.x, safeGoal.z);
 
-  // ถ้าช่องปลายทางติดกำแพง ให้ขยับหาช่องโล่งใกล้สุดรอบตัว
   if (isCellBlocked(goalCell.c, goalCell.r, radius, obs)) {
     let bestC = goalCell.c;
     let bestR = goalCell.r;
@@ -215,7 +245,7 @@ export function findPath(
 
   let found = false;
   let iterations = 0;
-  while (openSet.length > 0 && iterations < 1600) {
+  while (openSet.length > 0 && iterations < 2200) {
     iterations++;
     let bestPos = 0;
     let current = openSet[0];
@@ -247,7 +277,6 @@ export function findPath(
       const nIdx = idx(nc, nr);
       if (closed[nIdx]) continue;
       if (nIdx !== goalIdx && isCellBlocked(nc, nr, radius, obs)) continue;
-      // กันตัดมุมทะลุขอบกล่องตอนเดินทแยง
       if (dc !== 0 && dr !== 0) {
         if (isCellBlocked(cc + dc, cr, radius, obs) || isCellBlocked(cc, cr + dr, radius, obs)) continue;
       }
@@ -277,7 +306,6 @@ export function findPath(
     rawPts[rawPts.length - 1] = safeGoal;
   }
 
-  // ลบจุดซ้ำซ้อนด้วย Line-of-Sight ให้เดินโค้งเนียนไม่หักมุมเป็นขั้นบันได
   const smoothed: Vec2[] = [];
   let anchorX = startX;
   let anchorZ = startZ;
@@ -285,7 +313,7 @@ export function findPath(
   while (i < rawPts.length) {
     let furthest = i;
     for (let j = rawPts.length - 1; j > i; j--) {
-      if (hasLineOfSight(anchorX, anchorZ, rawPts[j].x, rawPts[j].z, radius, breakerFlipped)) {
+      if (hasLineOfSight(anchorX, anchorZ, rawPts[j].x, rawPts[j].z, radius, breakerFlipped, tideHigh)) {
         furthest = j;
         break;
       }

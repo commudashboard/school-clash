@@ -1,13 +1,13 @@
-// แกนจำลองโลก Fixed-Timestep 60Hz ของ "คืนคลื่นซ้อน" (Night Frequency)
-// ออกแบบให้ 30 FPS และ 60 FPS จำลองด้วยก้าวคงที่ FIXED_DT = 1/60 เพื่อจำนวนครั้งโจมตีเท่ากัน 100%
-// และรับคำสั่งผ่าน WorldCommand[] พร้อมย้ายขึ้น Authoritative Server ในระยะที่ 2
+// แกนจำลองโลก Fixed-Timestep 60Hz ของ "คืนคลื่นซ้อน" (Phase 1 + Phase 2 Co-op 2–4 คน & ท่าเรือระดับน้ำขึ้น-ลง)
 
 import { stepAllEnemies } from './ai';
 import {
   getDerivedStats,
   stepPlayerCombat,
-  stepSoundTrace,
+  stepSoundTraces,
+  stepTripwires,
   syncPlayerDerivedCaps,
+  syncPrimarySoundTraceRef,
   tryBasicAttack,
   tryDash,
   tryTriggerSoundTrace,
@@ -15,12 +15,13 @@ import {
 } from './combat';
 import { ENEMY_TEMPLATES, INITIAL_ENEMY_SPAWNS } from './data/enemies';
 import { FACTIONS } from './data/items';
-import { PLAYER_SPAWN } from './data/mapData';
+import { PLAYER_SPAWN, TIDE_CYCLE_SEC } from './data/mapData';
 import {
   PLAYER_BASE_MAX_HP,
-  PLAYER_BASE_MAX_STAMINA
+  PLAYER_BASE_MAX_STAMINA,
+  getWeaponKit
 } from './data/weapons';
-import { findPath, moveWithCollision } from './nav';
+import { findPath, moveWithCollision, resolveCircleObstacles } from './nav';
 import {
   EXP_TABLE,
   allocateStatPoint,
@@ -33,7 +34,7 @@ import {
   tryUpgradeBatonAtMek,
   unequipBackSlot
 } from './progression';
-import type { AppearanceConfig, EnemyState, WorldCommand, WorldState } from './types';
+import type { AppearanceConfig, EnemyState, PlayerState, WorldCommand, WorldState } from './types';
 
 export const FIXED_DT = 1 / 60;
 
@@ -41,6 +42,95 @@ export interface CreateWorldOptions {
   name?: string;
   appearance?: Partial<AppearanceConfig>;
   seed?: number;
+}
+
+export function createPlayerState(id: string, name: string, appearancePatch?: Partial<AppearanceConfig>, spawnOffset = 0): PlayerState {
+  const factionId = appearancePatch?.faction ?? 'bridge_crew';
+  const factionMeta = FACTIONS.find((f) => f.id === factionId) ?? FACTIONS[0];
+
+  const appearance: AppearanceConfig = {
+    hairSource: appearancePatch?.hairSource ?? 'suit',
+    hairColor: appearancePatch?.hairColor ?? '#1c1826',
+    skinTone: appearancePatch?.skinTone ?? '#f2c7a5',
+    bodyScale: appearancePatch?.bodyScale ?? 1.0,
+    faction: factionId
+  };
+
+  const p: PlayerState = {
+    id,
+    name: (name.trim() || 'กานต์').slice(0, 18),
+    appearance,
+    x: PLAYER_SPAWN.x + spawnOffset * 1.1,
+    z: PLAYER_SPAWN.z + (spawnOffset % 2 === 0 ? 0 : 1.1),
+    vx: 0,
+    vz: 0,
+    facingAngle: -Math.PI * 0.25,
+    radius: 0.48,
+    hp: PLAYER_BASE_MAX_HP,
+    maxHp: PLAYER_BASE_MAX_HP,
+    stamina: PLAYER_BASE_MAX_STAMINA,
+    maxStamina: PLAYER_BASE_MAX_STAMINA,
+    staminaDelay: 0,
+    level: 1,
+    exp: 0,
+    expToNext: EXP_TABLE[1],
+    statPoints: 0,
+    stats: { power: 0, agility: 0, endurance: 0 },
+    sweepMod: 'none',
+    weaponUpgradeLevel: 0,
+    weaponKind: 'baton',
+    comboStep: 0,
+    comboResetTimer: 0,
+    attack: null,
+    skill1Cd: 0,
+    skill2Cd: 0,
+    skill3Cd: 0,
+    skill4Cd: 0,
+    parryTimer: 0,
+    guardTimer: 0,
+    guardBlockRatio: 0.75,
+    guardReflect: 12,
+    bastionTimer: 0,
+    shieldHp: 0,
+    shieldTimer: 0,
+    shareTraceWithParty: true,
+    contribution: { damage: 0, healing: 0, blocked: 0 },
+    dashTimer: 0,
+    dashDuration: 0.25,
+    dashIframeTimer: 0,
+    dashDirX: 1,
+    dashDirZ: 0,
+    dashSpeed: 12,
+    localHitstopTimer: 0,
+    hurtFlashTimer: 0,
+    staggerTimer: 0,
+    path: [],
+    targetEnemyId: null,
+    autoAttackTarget: false,
+    equipment: {
+      weapon: 'weapon_baton_base',
+      top: factionMeta.starterTopId,
+      bottom: 'bottom_campus_jeans',
+      shoes: 'shoes_sneakers',
+      back: null
+    },
+    // มีอาวุธครบทั้ง 4 สาย + ชุดเริ่มต้นให้สลับลองได้ทันทีในกระเป๋า [I]!
+    inventory: [
+      { itemId: 'weapon_baton_base', qty: 1 },
+      { itemId: 'weapon_rail_spike', qty: 1 },
+      { itemId: 'weapon_wheel_shield', qty: 1 },
+      { itemId: 'weapon_tuning_fork', qty: 1 },
+      { itemId: 'top_workshop_shirt', qty: 1 },
+      { itemId: 'top_indigo_vest', qty: 1 },
+      { itemId: 'top_taillight_jacket', qty: 1 },
+      { itemId: 'bottom_campus_jeans', qty: 1 },
+      { itemId: 'bottom_slack_navy', qty: 1 },
+      { itemId: 'shoes_sneakers', qty: 1 }
+    ]
+  };
+  syncPlayerDerivedCaps(p);
+  p.hp = p.maxHp;
+  return p;
 }
 
 export function createInitialEnemies(): EnemyState[] {
@@ -69,6 +159,12 @@ export function createInitialEnemies(): EnemyState[] {
       shieldBuff: 0,
       shieldBuffTimer: 0,
       frontalBlockRatio: tpl.frontalBlockRatio,
+      slowRatio: 0,
+      slowTimer: 0,
+      weakenRatio: 0,
+      weakenTimer: 0,
+      tauntTargetId: null,
+      tauntTimer: 0,
       aiPhase: 'patrol',
       aiTimer: 0,
       attackCooldown: 0.6,
@@ -88,84 +184,27 @@ export function createInitialEnemies(): EnemyState[] {
 }
 
 export function createWorldState(opts: CreateWorldOptions = {}): WorldState {
-  const factionId = opts.appearance?.faction ?? 'bridge_crew';
-  const factionMeta = FACTIONS.find((f) => f.id === factionId) ?? FACTIONS[0];
+  const mainPlayer = createPlayerState('player_1', opts.name || 'กานต์', opts.appearance, 0);
 
-  const appearance: AppearanceConfig = {
-    hairSource: opts.appearance?.hairSource ?? 'suit',
-    hairColor: opts.appearance?.hairColor ?? '#1c1826',
-    skinTone: opts.appearance?.skinTone ?? '#f2c7a5',
-    bodyScale: opts.appearance?.bodyScale ?? 1.0,
-    faction: factionId
-  };
-
-  const state: WorldState = {
-    version: 1,
+  return {
+    version: 2,
     time: 0,
     accumulator: 0,
     rngState: opts.seed ?? 20261225,
-    player: {
-      id: 'player_1',
-      name: (opts.name?.trim() || 'กานต์').slice(0, 18),
-      appearance,
-      x: PLAYER_SPAWN.x,
-      z: PLAYER_SPAWN.z,
-      vx: 0,
-      vz: 0,
-      facingAngle: -Math.PI * 0.25,
-      radius: 0.48,
-      hp: PLAYER_BASE_MAX_HP,
-      maxHp: PLAYER_BASE_MAX_HP,
-      stamina: PLAYER_BASE_MAX_STAMINA,
-      maxStamina: PLAYER_BASE_MAX_STAMINA,
-      staminaDelay: 0,
-      level: 1,
-      exp: 0,
-      expToNext: EXP_TABLE[1],
-      statPoints: 0,
-      stats: { power: 0, agility: 0, endurance: 0 },
-      sweepMod: 'none',
-      weaponUpgradeLevel: 0,
-      comboStep: 0,
-      comboResetTimer: 0,
-      attack: null,
-      skill1Cd: 0,
-      skill2Cd: 0,
-      dashTimer: 0,
-      dashDuration: 0.25,
-      dashIframeTimer: 0,
-      dashDirX: 1,
-      dashDirZ: 0,
-      dashSpeed: 12,
-      localHitstopTimer: 0,
-      hurtFlashTimer: 0,
-      staggerTimer: 0,
-      path: [],
-      targetEnemyId: null,
-      autoAttackTarget: false,
-      equipment: {
-        weapon: 'weapon_baton_base',
-        top: factionMeta.starterTopId,
-        bottom: 'bottom_campus_jeans',
-        shoes: 'shoes_sneakers',
-        back: null
-      },
-      // มีชุดตั้งต้นให้ผู้เล่นลองสลับเสื้อ/กางเกง/รองเท้า 3D ในกระเป๋า [I] ได้ตั้งแต่นาทีแรก!
-      inventory: [
-        { itemId: 'weapon_baton_base', qty: 1 },
-        { itemId: 'top_workshop_shirt', qty: 1 },
-        { itemId: 'top_indigo_vest', qty: 1 },
-        { itemId: 'top_taillight_jacket', qty: 1 },
-        { itemId: 'bottom_campus_jeans', qty: 1 },
-        { itemId: 'bottom_slack_navy', qty: 1 },
-        { itemId: 'shoes_sneakers', qty: 1 }
-      ]
-    },
+    player: mainPlayer,
+    players: [mainPlayer],
     enemies: createInitialEnemies(),
     loot: [],
     soundTrace: null,
+    soundTraces: [],
+    tripwires: [],
     telegraphs: [],
     bossEchoes: [],
+    tideTime: 0,
+    tideLevel: 0,
+    tideHigh: false,
+    allyVfxReduced: false,
+    chatLog: [],
     questStage: 'intro_bua',
     flags: {
       introElapsed: 0,
@@ -175,6 +214,8 @@ export function createWorldState(opts: CreateWorldOptions = {}): WorldState {
       batonUpgraded: false,
       bossDefeated: false,
       tapeDelivered: false,
+      fonMet: false,
+      pierBossDefeated: false,
       rewardedStages: []
     },
     events: [],
@@ -182,14 +223,48 @@ export function createWorldState(opts: CreateWorldOptions = {}): WorldState {
     screenShake: 0,
     nextEntityId: 1
   };
-
-  syncPlayerDerivedCaps(state.player);
-  state.player.hp = state.player.maxHp;
-  return state;
 }
 
-function cycleNearestTarget(state: WorldState): void {
-  const p = state.player;
+export function addPlayerToWorld(
+  state: WorldState,
+  id: string,
+  name: string,
+  appearance?: Partial<AppearanceConfig>
+): PlayerState | null {
+  if (state.players.length >= 4) return null;
+  const existing = state.players.find((p) => p.id === id);
+  if (existing) return existing;
+  const created = createPlayerState(id, name, appearance, state.players.length);
+  const safe = resolveCircleObstacles(
+    state.player.x + 1.4,
+    state.player.z + 1.2,
+    created.radius,
+    state.flags.breakerFlipped,
+    state.tideHigh
+  );
+  created.x = safe.x;
+  created.z = safe.z;
+  state.players.push(created);
+  return created;
+}
+
+export function removePlayerFromWorld(state: WorldState, id: string): void {
+  if (state.players.length <= 1) return;
+  state.players = state.players.filter((p) => p.id !== id);
+  if (state.player.id === id && state.players.length > 0) {
+    state.player = state.players[0];
+  }
+  state.soundTraces = state.soundTraces.filter((t) => t.ownerId !== id);
+  state.tripwires = state.tripwires.filter((w) => w.ownerId !== id);
+  syncPrimarySoundTraceRef(state);
+}
+
+function resolveActor(state: WorldState, actorId?: string): PlayerState {
+  if (!actorId) return state.player;
+  return state.players.find((p) => p.id === actorId) ?? state.player;
+}
+
+function cycleNearestTarget(state: WorldState, p: PlayerState): void {
   const candidates = state.enemies
     .filter((e) => e.aiPhase !== 'dead' && Math.hypot(e.x - p.x, e.z - p.z) <= 15.0)
     .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
@@ -206,11 +281,16 @@ function cycleNearestTarget(state: WorldState): void {
 }
 
 export function applyCommand(state: WorldState, cmd: WorldCommand): void {
-  const p = state.player;
+  if (cmd.type === 'toggleAllyVfx') {
+    state.allyVfxReduced = !state.allyVfxReduced;
+    return;
+  }
+
+  const p = resolveActor(state, 'actorId' in cmd ? cmd.actorId : undefined);
   switch (cmd.type) {
     case 'clickGround': {
       p.autoAttackTarget = false;
-      p.path = findPath(p.x, p.z, cmd.x, cmd.z, p.radius, state.flags.breakerFlipped);
+      p.path = findPath(p.x, p.z, cmd.x, cmd.z, p.radius, state.flags.breakerFlipped, state.tideHigh);
       break;
     }
     case 'selectTarget': {
@@ -220,59 +300,71 @@ export function applyCommand(state: WorldState, cmd: WorldCommand): void {
       break;
     }
     case 'cycleTarget': {
-      cycleNearestTarget(state);
+      cycleNearestTarget(state, p);
       break;
     }
     case 'basicAttack': {
       const target = p.targetEnemyId ? state.enemies.find((e) => e.id === p.targetEnemyId && e.aiPhase !== 'dead') : null;
       const aim = target ? Math.atan2(target.z - p.z, target.x - p.x) : cmd.aimAngle ?? p.facingAngle;
-      tryBasicAttack(state, aim);
+      tryBasicAttack(state, aim, p);
       break;
     }
     case 'useSkill': {
       const target = p.targetEnemyId ? state.enemies.find((e) => e.id === p.targetEnemyId && e.aiPhase !== 'dead') : null;
       const aim = target ? Math.atan2(target.z - p.z, target.x - p.x) : cmd.aimAngle ?? p.facingAngle;
-      tryUseSkill(state, cmd.slot, aim);
+      tryUseSkill(state, cmd.slot, aim, p);
       break;
     }
     case 'dash': {
-      tryDash(state, cmd.dirX, cmd.dirZ);
+      tryDash(state, cmd.dirX, cmd.dirZ, p);
       break;
     }
     case 'triggerTrace': {
-      tryTriggerSoundTrace(state);
+      tryTriggerSoundTrace(state, p);
+      break;
+    }
+    case 'toggleShareTrace': {
+      p.shareTraceWithParty = !p.shareTraceWithParty;
+      for (const t of state.soundTraces) {
+        if (t.ownerId === p.id) t.sharedWithParty = p.shareTraceWithParty;
+      }
+      state.events.push({
+        type: 'toast',
+        playerId: p.id,
+        textTh: p.shareTraceWithParty ? 'เปิดอนุญาตให้เพื่อนกด [Q] ใช้รอยเสียงร่วมกันแล้ว' : 'ปิดการแชร์รอยเสียง (ใช้ได้เฉพาะตัวเอง)'
+      });
       break;
     }
     case 'interact': {
-      interactNearest(state);
+      interactNearest(state, p);
       break;
     }
     case 'allocateStat': {
-      allocateStatPoint(state, cmd.stat);
+      allocateStatPoint(state, cmd.stat, p);
       break;
     }
     case 'respecStats': {
-      respecStatPoints(state);
+      respecStatPoints(state, p);
       break;
     }
     case 'chooseSweepMod': {
-      chooseSweepMod(state, cmd.mod);
+      chooseSweepMod(state, cmd.mod, p);
       break;
     }
     case 'equipItem': {
-      equipInventoryItem(state, cmd.itemId);
+      equipInventoryItem(state, cmd.itemId, p);
       break;
     }
     case 'unequipBack': {
-      unequipBackSlot(state);
+      unequipBackSlot(state, p);
       break;
     }
     case 'upgradeBaton': {
-      tryUpgradeBatonAtMek(state);
+      tryUpgradeBatonAtMek(state, p);
       break;
     }
     case 'deliverTape': {
-      tryDeliverTapeToBua(state);
+      tryDeliverTapeToBua(state, p);
       break;
     }
     case 'updateAppearance': {
@@ -280,58 +372,41 @@ export function applyCommand(state: WorldState, cmd: WorldCommand): void {
       if (cmd.appearance) p.appearance = { ...p.appearance, ...cmd.appearance };
       break;
     }
-    case 'moveAxis': {
-      // จัดการใน stepFixed ด้านล่าง
+    case 'sendChat': {
+      const clean = cmd.text.trim().slice(0, 120);
+      if (!clean) break;
+      state.chatLog.push({
+        id: `chat_${state.nextEntityId++}`,
+        sender: p.name,
+        text: clean,
+        time: state.time
+      });
+      if (state.chatLog.length > 24) state.chatLog.shift();
       break;
     }
+    case 'moveAxis':
+      break;
   }
 }
 
-function stepFixed(
+function stepSinglePlayerMovement(
   state: WorldState,
-  moveAxis: { x: number; z: number; aimAngle?: number } | null,
-  pendingBasicAttack: { aimAngle?: number } | null,
+  p: PlayerState,
+  moveAxis: { x: number; z: number; aimAngle?: number } | undefined,
+  pendingAttack: { aimAngle?: number } | undefined,
   dt: number
 ): boolean {
   let consumedAttack = false;
-  state.time += dt;
-  if (state.screenShake > 0) state.screenShake = Math.max(0, state.screenShake - dt * 1.4);
-
-  // ลำดับเหตุการณ์เปิดเกม 22.17 น. (ผู้เล่นขยับได้ทันทีตั้งแต่เฟรมแรก!)
-  if (!state.flags.introDone) {
-    const prev = state.flags.introElapsed;
-    state.flags.introElapsed += dt;
-    if (prev < 1.0 && state.flags.introElapsed >= 1.0) {
-      state.events.push({
-        type: 'radioAnnouncement',
-        textTh: `📢 [22.17 น. เสียงประกาศจากสถานีร้าง] “…${state.player.name}… ขบวนสุดท้ายกำลังเทียบชานชาลา…”`
-      });
-    }
-    if (prev < 3.4 && state.flags.introElapsed >= 3.4) {
-      state.flags.introDone = true;
-      state.events.push({
-        type: 'radioAnnouncement',
-        textTh: '📻 [พี่บัว] “ถ้าได้ยินชื่อตัวเอง อย่าขานรับ เดินตามสายสีเหลืองมาหาพี่เลย!”'
-      });
-    }
-  }
-
-  const p = state.player;
   const derived = getDerivedStats(p);
 
-  // อัปเดตการต่อสู้ & Dash ของผู้เล่น
-  stepPlayerCombat(state, dt);
+  stepPlayerCombat(state, p, dt);
 
-  // เช็กคำสั่งโจมตีที่รอในเฟรมนี้บนทุกก้าว 60Hz (ทำให้ 30 FPS กับ 60 FPS ออกท่าจำนวนครั้งเท่ากันเป๊ะ!)
-  if (pendingBasicAttack && !p.attack && p.dashTimer <= 0 && p.localHitstopTimer <= 0) {
+  if (pendingAttack && !p.attack && p.dashTimer <= 0 && p.localHitstopTimer <= 0) {
     const target = p.targetEnemyId ? state.enemies.find((e) => e.id === p.targetEnemyId && e.aiPhase !== 'dead') : null;
-    const aim = target ? Math.atan2(target.z - p.z, target.x - p.x) : pendingBasicAttack.aimAngle ?? p.facingAngle;
-    if (tryBasicAttack(state, aim)) {
-      consumedAttack = true;
-    }
+    const aim = target ? Math.atan2(target.z - p.z, target.x - p.x) : pendingAttack.aimAngle ?? p.facingAngle;
+    if (tryBasicAttack(state, aim, p)) consumedAttack = true;
   }
 
-  // ถ้าไม่อยู่ใน Dash หรือช่วงออกท่า -> คำนวณการเดิน (WASD ยกเลิกการคลิกพื้น/ไล่เป้าทันที)
   if (!p.attack && p.dashTimer <= 0 && p.localHitstopTimer <= 0) {
     let moveDirX = 0;
     let moveDirZ = 0;
@@ -351,13 +426,13 @@ function stepFixed(
         const dx = target.x - p.x;
         const dz = target.z - p.z;
         const dist = Math.hypot(dx, dz);
-        const attackReach = 1.45 + target.radius;
+        const kit = getWeaponKit(p.weaponKind, p.sweepMod);
+        const attackReach = kit.autoApproachRange + target.radius;
         if (dist <= attackReach) {
-          tryBasicAttack(state, Math.atan2(dz, dx));
+          tryBasicAttack(state, Math.atan2(dz, dx), p);
         } else {
-          // หาทางอ้อมสิ่งกีดขวางถ้าเดินตรงไม่ได้
           if (p.path.length === 0) {
-            p.path = findPath(p.x, p.z, target.x, target.z, p.radius, state.flags.breakerFlipped);
+            p.path = findPath(p.x, p.z, target.x, target.z, p.radius, state.flags.breakerFlipped, state.tideHigh);
           }
           const wp = p.path[0] ?? { x: target.x, z: target.z };
           const wdx = wp.x - p.x;
@@ -391,7 +466,8 @@ function stepFixed(
         moveDirX * derived.moveSpeed * dt,
         moveDirZ * derived.moveSpeed * dt,
         p.radius,
-        state.flags.breakerFlipped
+        state.flags.breakerFlipped,
+        state.tideHigh
       );
       p.vx = (moved.x - p.x) / dt;
       p.vz = (moved.z - p.z) / dt;
@@ -401,39 +477,87 @@ function stepFixed(
     } else {
       p.vx = 0;
       p.vz = 0;
-      // เมื่อไม่มีเป้าและยืนนิ่ง หันตามทิศเคอร์เซอร์
+      // ตรวจดันตัวละครขึ้นที่แห้งอัตโนมัติหากยืนบนทางเดินต่ำตอนน้ำขึ้น
+      const safePos = resolveCircleObstacles(p.x, p.z, p.radius, state.flags.breakerFlipped, state.tideHigh);
+      p.x = safePos.x;
+      p.z = safePos.z;
       if (!p.targetEnemyId && moveAxis?.aimAngle !== undefined) {
         p.facingAngle = moveAxis.aimAngle;
       }
     }
   }
 
-  // เก็บของอัตโนมัติเมื่อเดินเฉียดใกล้มาก (1.15m) เสริมจากการกด F (2.5m)
   if (state.loot.length > 0) {
-    for (const drop of state.loot) drop.age += dt;
-    pickupNearbyLoot(state, 1.15);
+    pickupNearbyLoot(state, 1.15, p);
   }
-
-  stepSoundTrace(state, dt);
-  stepAllEnemies(state, dt);
   return consumedAttack;
 }
 
-// ฟังก์ชันหลักประจำเฟรม (รองรับทุกเฟรมเรต 30/60/144 FPS โดยให้ผลจำลองเท่ากัน 100%)
+function stepFixed(
+  state: WorldState,
+  moveByActor: Map<string, { x: number; z: number; aimAngle?: number }>,
+  attackByActor: Map<string, { aimAngle?: number }>,
+  dt: number
+): void {
+  state.time += dt;
+  if (state.screenShake > 0) state.screenShake = Math.max(0, state.screenShake - dt * 1.4);
+
+  // อัปเดตระดับน้ำขึ้น–ลงที่ท่าเรือศิลาเวหา (เริ่มที่น้ำลง 0 -> ขึ้นสูงสุด 1 -> ลง)
+  const prevTideHigh = state.tideHigh;
+  state.tideTime += dt;
+  state.tideLevel = 0.5 - 0.5 * Math.cos((state.tideTime / TIDE_CYCLE_SEC) * Math.PI * 2);
+  state.tideHigh = state.tideLevel > 0.55;
+  if (prevTideHigh !== state.tideHigh) {
+    for (const pl of state.players) {
+      if (pl.path.length > 0 && pl.x >= 50) pl.path = [];
+    }
+  }
+
+  if (!state.flags.introDone) {
+    const prev = state.flags.introElapsed;
+    state.flags.introElapsed += dt;
+    if (prev < 1.0 && state.flags.introElapsed >= 1.0) {
+      state.events.push({
+        type: 'radioAnnouncement',
+        textTh: `📢 [22.17 น. เสียงประกาศจากสถานีร้าง] “…${state.player.name}… ขบวนสุดท้ายกำลังเทียบชานชาลา…”`
+      });
+    }
+    if (prev < 3.4 && state.flags.introElapsed >= 3.4) {
+      state.flags.introDone = true;
+      state.events.push({
+        type: 'radioAnnouncement',
+        textTh: '📻 [พี่บัว] “ถ้าได้ยินชื่อตัวเอง อย่าขานรับ เดินตามสายสีเหลืองมาหาพี่เลย!”'
+      });
+    }
+  }
+
+  for (const drop of state.loot) drop.age += dt;
+
+  for (const pl of state.players) {
+    const used = stepSinglePlayerMovement(state, pl, moveByActor.get(pl.id), attackByActor.get(pl.id), dt);
+    if (used) attackByActor.delete(pl.id);
+  }
+
+  stepTripwires(state, dt);
+  stepSoundTraces(state, dt);
+  stepAllEnemies(state, dt);
+}
+
 export function stepWorldFrame(
   state: WorldState,
   commands: readonly WorldCommand[],
   frameDt: number
 ): void {
   const clampedDt = Math.min(0.1, Math.max(0, frameDt));
-  let moveAxis: { x: number; z: number; aimAngle?: number } | null = null;
-  let pendingBasicAttack: { aimAngle?: number } | null = null;
+  const moveByActor = new Map<string, { x: number; z: number; aimAngle?: number }>();
+  const attackByActor = new Map<string, { aimAngle?: number }>();
 
   for (const cmd of commands) {
+    const aid = ('actorId' in cmd && cmd.actorId) ? cmd.actorId : state.player.id;
     if (cmd.type === 'moveAxis') {
-      moveAxis = { x: cmd.x, z: cmd.z, aimAngle: cmd.aimAngle };
+      moveByActor.set(aid, { x: cmd.x, z: cmd.z, aimAngle: cmd.aimAngle });
     } else if (cmd.type === 'basicAttack') {
-      pendingBasicAttack = { aimAngle: cmd.aimAngle };
+      attackByActor.set(aid, { aimAngle: cmd.aimAngle });
     } else {
       applyCommand(state, cmd);
     }
@@ -442,8 +566,7 @@ export function stepWorldFrame(
   state.accumulator += clampedDt;
   let steps = 0;
   while (state.accumulator + 1e-9 >= FIXED_DT && steps < 8) {
-    const used = stepFixed(state, moveAxis, pendingBasicAttack, FIXED_DT);
-    if (used) pendingBasicAttack = null;
+    stepFixed(state, moveByActor, attackByActor, FIXED_DT);
     state.accumulator = Math.max(0, state.accumulator - FIXED_DT);
     steps++;
   }

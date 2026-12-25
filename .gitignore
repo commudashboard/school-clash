@@ -6,3 +6,4 @@ dist/
 .playwright-mcp/
 .firebase/
 .superpowers/
+server/profiles.json

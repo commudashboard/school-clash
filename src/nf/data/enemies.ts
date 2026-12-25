@@ -1,4 +1,4 @@
-// ข้อมูลศัตรู 3 ชนิด, หุ่นซ้อม, ลำโพงมุมสนาม และบอส "นายสถานีเที่ยวสุดท้าย"
+// ข้อมูลศัตรู Phase 1 + โซนท่าเรือศิลาเวหา Phase 2 (เงาลักลอบท่าเรือ + มินิบอสคนคุมเครน)
 
 import type { EnemyArchetype, MaterialKind, ZoneId } from '../types';
 
@@ -115,6 +115,38 @@ export const ENEMY_TEMPLATES: Record<EnemyArchetype, EnemyTemplate> = {
     material: 'metal',
     frontalBlockRatio: 0,
     respawnSec: 0
+  },
+  pier_smuggler: {
+    archetype: 'pier_smuggler',
+    nameTh: 'เงากะลาสีท่าเรือ',
+    maxHp: 115,
+    armor: 2,
+    radius: 0.62,
+    moveSpeed: 3.4,
+    aggroRange: 9.5,
+    leashRange: 15.0,
+    attackRange: 2.8,
+    damage: 21,
+    expReward: 95,
+    material: 'flesh',
+    frontalBlockRatio: 0,
+    respawnSec: 22
+  },
+  pier_crane_boss: {
+    archetype: 'pier_crane_boss',
+    nameTh: 'เงาคนคุมเครนท่าเรือ',
+    maxHp: 480,
+    armor: 3,
+    radius: 0.9,
+    moveSpeed: 2.8,
+    aggroRange: 12.0,
+    leashRange: 16.0,
+    attackRange: 6.5,
+    damage: 25,
+    expReward: 220,
+    material: 'metal',
+    frontalBlockRatio: 0.35,
+    respawnSec: 0
   }
 };
 
@@ -129,25 +161,25 @@ export interface EnemySpawnPoint {
   isDestructibleProp?: boolean;
 }
 
-// จัดวางจุดศัตรูให้เคลียร์ตลาดแล้วได้เลเวล 3 + เศษโลหะครบ 5 ชิ้นก่อนเจอบอสโดยไม่ต้องยืนรอเกิด
 export const INITIAL_ENEMY_SPAWNS: readonly EnemySpawnPoint[] = [
   // หุ่นซ้อมในลานวิทยุ (Safe Zone)
   { id: 'enemy_dummy', archetype: 'dummy', zone: 'courtyard', x: -1.2, z: -5.5, patrolX: -1.2, patrolZ: -5.5 },
 
-  // ตลาดใต้ราง — ซอยใต้ (เงาคนส่งของ 2 ตัว)
+  // ตลาดใต้ราง
   { id: 'market_courier_1', archetype: 'courier', zone: 'market', x: 10.5, z: 6.2, patrolX: 16.5, patrolZ: 6.2 },
   { id: 'market_courier_2', archetype: 'courier', zone: 'market', x: 19.5, z: 7.4, patrolX: 24.0, patrolZ: 5.2 },
-
-  // ตลาดใต้ราง — ซอยเหนือหน้าเบรกเกอร์ (เงาช่างเชื่อม 2 ตัว)
   { id: 'market_welder_1', archetype: 'welder', zone: 'market', x: 14.5, z: -7.0, patrolX: 18.5, patrolZ: -7.0 },
   { id: 'market_welder_2', archetype: 'welder', zone: 'market', x: 23.0, z: -8.5, patrolX: 20.5, patrolZ: -6.0 },
-
-  // ตลาดใต้ราง — ลานท้ายตลาดก่อนเข้าสนามฟุตซอล (เงาคนประกาศ + คุ้มกัน)
   { id: 'market_announcer_1', archetype: 'announcer', zone: 'market', x: 26.2, z: 0.4, patrolX: 26.2, patrolZ: -2.2 },
   { id: 'market_courier_3', archetype: 'courier', zone: 'market', x: 24.8, z: 2.8, patrolX: 22.0, patrolZ: 3.4 },
 
-  // สนามฟุตซอลริมคลอง — บอส + ลำโพงมุมสนาม 2 ตัว
+  // สนามฟุตซอลริมคลอง
   { id: 'boss_stationmaster', archetype: 'boss_stationmaster', zone: 'futsal', x: 44.5, z: 0.0, patrolX: 42.0, patrolZ: 0.0 },
   { id: 'boss_speaker_nw', archetype: 'boss_speaker', zone: 'futsal', x: 34.5, z: -10.2, patrolX: 34.5, patrolZ: -10.2, isDestructibleProp: true },
-  { id: 'boss_speaker_se', archetype: 'boss_speaker', zone: 'futsal', x: 48.2, z: 10.2, patrolX: 48.2, patrolZ: 10.2, isDestructibleProp: true }
+  { id: 'boss_speaker_se', archetype: 'boss_speaker', zone: 'futsal', x: 48.2, z: 10.2, patrolX: 48.2, patrolZ: 10.2, isDestructibleProp: true },
+
+  // โซน 4: ท่าเรือศิลาเวหา (Phase 2)
+  { id: 'pier_smuggler_1', archetype: 'pier_smuggler', zone: 'pier', x: 58.0, z: 4.0, patrolX: 60.5, patrolZ: -1.5 },
+  { id: 'pier_announcer_1', archetype: 'announcer', zone: 'pier', x: 73.2, z: -5.0, patrolX: 73.2, patrolZ: -8.0 },
+  { id: 'pier_crane_boss', archetype: 'pier_crane_boss', zone: 'pier', x: 74.5, z: 0.5, patrolX: 73.0, patrolZ: 3.5 }
 ];

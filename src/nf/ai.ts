@@ -1,11 +1,10 @@
-// AI ศัตรู 3 ชนิด (คนส่งของ / ช่างเชื่อม / คนประกาศ) + บอส 2 เฟส "นายสถานีเที่ยวสุดท้าย" + ลำโพงมุมสนาม
-// คุมกติกา: ลาดตระเวน, ไล่ล่า, กลับจุดเมื่อหลุดระยะ, ห้ามเข้า Safe Zone, เกิดใหม่เฉพาะนอกสายตาและไม่ทับผู้เล่น
+// AI ศัตรู Phase 1 + Phase 2 (เงากะลาสีท่าเรือ / มินิบอสคนคุมเครน) รองรับปาร์ตี้ 1–4 คน, Taunt, Slow, Weaken และระดับน้ำท่าเรือ
 
 import { applyDamageToPlayer, isCircleInFan, isCircleInRect, normalizeAngle } from './combat';
 import { ENEMY_TEMPLATES } from './data/enemies';
 import { isInSafeZone } from './data/mapData';
 import { moveWithCollision } from './nav';
-import type { EnemyState, WorldState } from './types';
+import type { EnemyState, PlayerState, WorldState } from './types';
 
 function turnToward(current: number, target: number, maxDelta: number): number {
   const diff = normalizeAngle(target - current);
@@ -13,9 +12,8 @@ function turnToward(current: number, target: number, maxDelta: number): number {
   return normalizeAngle(current + Math.sign(diff) * maxDelta);
 }
 
-function moveEnemySafe(enemy: EnemyState, dx: number, dz: number, breakerFlipped: boolean): void {
-  const next = moveWithCollision(enemy.x, enemy.z, dx, dz, enemy.radius, breakerFlipped);
-  // ศัตรูนอกเขตปลอดภัยห้ามเดินล้ำเข้าเขต Safe Zone (X <= 3.6) เด็ดขาด
+function moveEnemySafe(enemy: EnemyState, dx: number, dz: number, breakerFlipped: boolean, tideHigh: boolean): void {
+  const next = moveWithCollision(enemy.x, enemy.z, dx, dz, enemy.radius, breakerFlipped, tideHigh);
   if (enemy.zone !== 'courtyard' && next.x < 4.55) {
     next.x = 4.55;
   }
@@ -23,36 +21,64 @@ function moveEnemySafe(enemy: EnemyState, dx: number, dz: number, breakerFlipped
   enemy.z = next.z;
 }
 
+// เลือกเป้าหมายในปาร์ตี้ 1–4 คน: เคารพ Taunt จากโล่ล้อเหล็กก่อน หากไม่มีเลือกคนที่อยู่นอก Safe Zone ที่ใกล้สุด
+function selectEnemyTarget(state: WorldState, e: EnemyState): PlayerState | null {
+  if (e.tauntTargetId && e.tauntTimer > 0) {
+    const taunter = state.players.find((pl) => pl.id === e.tauntTargetId && pl.hp > 0 && !isInSafeZone(pl.x, pl.z));
+    if (taunter) return taunter;
+  }
+  let best: PlayerState | null = null;
+  let bestD = Infinity;
+  for (const pl of state.players) {
+    if (pl.hp <= 0 || isInSafeZone(pl.x, pl.z)) continue;
+    const d = Math.hypot(pl.x - e.x, pl.z - e.z);
+    if (d < bestD) {
+      bestD = d;
+      best = pl;
+    }
+  }
+  return best;
+}
+
 function stepDangerTelegraphs(state: WorldState, dt: number): void {
-  const p = state.player;
   const remaining: typeof state.telegraphs = [];
 
   for (const tg of state.telegraphs) {
     tg.elapsed += dt;
     if (tg.elapsed >= tg.duration && !tg.fired) {
       tg.fired = true;
-      let hit = false;
-      if (tg.shape === 'rect') {
-        hit = isCircleInRect(p.x, p.z, p.radius, tg.x, tg.z, tg.angle, tg.length, tg.width);
-        if (tg.sourceEnemyId === 'boss_stationmaster' || tg.isBossEcho) {
-          state.events.push({
-            type: 'bossRailBlast',
-            x: tg.x,
-            z: tg.z,
-            angle: tg.angle,
-            length: tg.length,
-            width: tg.width,
-            isEcho: Boolean(tg.isBossEcho)
-          });
-        }
-      } else if (tg.shape === 'fan') {
-        hit = isCircleInFan(p.x, p.z, p.radius, tg.x, tg.z, tg.angle, tg.radius, 120);
-      } else {
-        hit = Math.hypot(p.x - tg.x, p.z - tg.z) <= tg.radius + p.radius;
+      const srcEnemy = state.enemies.find((e) => e.id === tg.sourceEnemyId);
+      const dmg = srcEnemy && srcEnemy.weakenTimer > 0
+        ? Math.max(1, Math.round(tg.damage * (1 - srcEnemy.weakenRatio)))
+        : tg.damage;
+
+      if (tg.shape === 'rect' && (tg.sourceEnemyId === 'boss_stationmaster' || tg.isBossEcho)) {
+        state.events.push({
+          type: 'bossRailBlast',
+          x: tg.x,
+          z: tg.z,
+          angle: tg.angle,
+          length: tg.length,
+          width: tg.width,
+          isEcho: Boolean(tg.isBossEcho)
+        });
       }
 
-      if (hit && !isInSafeZone(p.x, p.z)) {
-        applyDamageToPlayer(state, tg.damage, tg.x, tg.z);
+      if (dmg > 0) {
+        for (const p of state.players) {
+          if (p.hp <= 0 || isInSafeZone(p.x, p.z)) continue;
+          let hit = false;
+          if (tg.shape === 'rect') {
+            hit = isCircleInRect(p.x, p.z, p.radius, tg.x, tg.z, tg.angle, tg.length, tg.width);
+          } else if (tg.shape === 'fan') {
+            hit = isCircleInFan(p.x, p.z, p.radius, tg.x, tg.z, tg.angle, tg.radius, 120);
+          } else {
+            hit = Math.hypot(p.x - tg.x, p.z - tg.z) <= tg.radius + p.radius;
+          }
+          if (hit) {
+            applyDamageToPlayer(state, dmg, tg.x, tg.z, p, srcEnemy);
+          }
+        }
       }
       continue;
     }
@@ -70,7 +96,6 @@ function stepBossEchoes(state: WorldState, dt: number): void {
 
   const nextEchoes: typeof state.bossEchoes = [];
   for (const echo of state.bossEchoes) {
-    // ถ้าลำโพงถูกผู้เล่นทำลายไปแล้ว ยกเลิกเสียงซ้ำของลำโพงนั้นทันที!
     if (!activeSpeakers.has(echo.speakerId)) continue;
     echo.delayTimer -= dt;
     if (echo.delayTimer <= 0) {
@@ -98,37 +123,53 @@ function stepBossEchoes(state: WorldState, dt: number): void {
 
 function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
   const tpl = ENEMY_TEMPLATES[e.archetype];
-  const p = state.player;
 
   if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
   if (e.shieldBuffTimer > 0) {
     e.shieldBuffTimer = Math.max(0, e.shieldBuffTimer - dt);
     if (e.shieldBuffTimer === 0) e.shieldBuff = 0;
   }
+  if (e.slowTimer > 0) {
+    e.slowTimer = Math.max(0, e.slowTimer - dt);
+    if (e.slowTimer === 0) e.slowRatio = 0;
+  }
+  if (e.weakenTimer > 0) {
+    e.weakenTimer = Math.max(0, e.weakenTimer - dt);
+    if (e.weakenTimer === 0) e.weakenRatio = 0;
+  }
+  if (e.tauntTimer > 0) {
+    e.tauntTimer = Math.max(0, e.tauntTimer - dt);
+    if (e.tauntTimer === 0) e.tauntTargetId = null;
+  }
   if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
   if (e.specialCooldown > 0) e.specialCooldown = Math.max(0, e.specialCooldown - dt);
 
-  // หุ่นซ้อมและลำโพงอยู่นิ่ง
   if (e.archetype === 'dummy' || e.isDestructibleProp) {
     e.vx = 0;
     e.vz = 0;
     return;
   }
 
-  // เกิดใหม่เฉพาะศัตรูทั่วไป + พ้นสายตาผู้เล่น (> 15m) + ไม่ทับตัวผู้เล่น
+  // เกิดใหม่เมื่อพ้นสายตาผู้เล่นทุกคนในห้อง (> 15.5m)
   if (e.aiPhase === 'dead') {
     e.vx = 0;
     e.vz = 0;
     if (tpl.respawnSec > 0) {
       e.respawnTimer -= dt;
       if (e.respawnTimer <= 0) {
-        const distPlayerToSpawn = Math.hypot(p.x - e.spawnX, p.z - e.spawnZ);
-        if (distPlayerToSpawn > 15.5) {
+        const allFar = state.players.every((pl) => Math.hypot(pl.x - e.spawnX, pl.z - e.spawnZ) > 15.5);
+        if (allFar) {
           e.hp = e.maxHp;
           e.x = e.spawnX;
           e.z = e.spawnZ;
           e.shieldBuff = 0;
           e.shieldBuffTimer = 0;
+          e.slowRatio = 0;
+          e.slowTimer = 0;
+          e.weakenRatio = 0;
+          e.weakenTimer = 0;
+          e.tauntTargetId = null;
+          e.tauntTimer = 0;
           e.aiPhase = 'patrol';
           e.aiTimer = 0;
           e.attackCooldown = 1.0;
@@ -138,7 +179,6 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
     return;
   }
 
-  // ชะงักจากการโดนขัดจังหวะ
   if (e.staggerTimer > 0) {
     e.staggerTimer = Math.max(0, e.staggerTimer - dt);
     e.vx = 0;
@@ -149,23 +189,20 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
     return;
   }
 
-  const playerSafe = isInSafeZone(p.x, p.z);
-  const distToPlayer = Math.hypot(p.x - e.x, p.z - e.z);
+  const target = selectEnemyTarget(state, e);
   const distFromSpawn = Math.hypot(e.x - e.spawnX, e.z - e.spawnZ);
-  const angleToPlayer = Math.atan2(p.z - e.z, p.x - e.x);
+  const moveMult = Math.max(0.35, 1 - e.slowRatio);
 
-  // ถ้าผู้เล่นหนีเข้า Safe Zone หรือศัตรูหลุดระยะ Leash -> กลับจุดเดิม
   if (
     e.aiPhase !== 'patrol' &&
     e.aiPhase !== 'return' &&
-    (playerSafe || distFromSpawn > tpl.leashRange)
+    (!target || distFromSpawn > tpl.leashRange)
   ) {
     e.aiPhase = 'return';
     e.currentTelegraphId = null;
     state.telegraphs = state.telegraphs.filter((t) => t.sourceEnemyId !== e.id);
   }
 
-  // เฟส 2 ของบอสเมื่อ HP <= 50%
   if (e.archetype === 'boss_stationmaster' && e.bossPhase === 1 && e.hp <= e.maxHp * 0.5) {
     e.bossPhase = 2;
     state.events.push({ type: 'bossPhase2', x: e.x, z: e.z });
@@ -173,7 +210,7 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
 
   switch (e.aiPhase) {
     case 'patrol': {
-      if (!playerSafe && distToPlayer <= tpl.aggroRange) {
+      if (target && Math.hypot(target.x - e.x, target.z - e.z) <= tpl.aggroRange) {
         e.aiPhase = 'chase';
         break;
       }
@@ -185,13 +222,13 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
         e.vx = 0;
         e.vz = 0;
       } else {
-        const spd = tpl.moveSpeed * 0.48;
+        const spd = tpl.moveSpeed * 0.48 * moveMult;
         const dx = ((gx - e.x) / d) * spd;
         const dz = ((gz - e.z) / d) * spd;
         e.facingAngle = turnToward(e.facingAngle, Math.atan2(dz, dx), 5 * dt);
         const px = e.x;
         const pz = e.z;
-        moveEnemySafe(e, dx * dt, dz * dt, state.flags.breakerFlipped);
+        moveEnemySafe(e, dx * dt, dz * dt, state.flags.breakerFlipped, state.tideHigh);
         e.vx = (e.x - px) / dt;
         e.vz = (e.z - pz) / dt;
       }
@@ -212,7 +249,7 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
         e.facingAngle = turnToward(e.facingAngle, Math.atan2(dz, dx), 6 * dt);
         const px = e.x;
         const pz = e.z;
-        moveEnemySafe(e, dx * dt, dz * dt, state.flags.breakerFlipped);
+        moveEnemySafe(e, dx * dt, dz * dt, state.flags.breakerFlipped, state.tideHigh);
         e.vx = (e.x - px) / dt;
         e.vz = (e.z - pz) / dt;
       }
@@ -220,28 +257,27 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
     }
 
     case 'chase': {
-      // ช่างเชื่อมหมุนตัวช้าเพื่อเปิดโอกาสให้ล่อหลังด้วยรอยเสียง Q
+      if (!target) break;
+      const distToPlayer = Math.hypot(target.x - e.x, target.z - e.z);
+      const angleToPlayer = Math.atan2(target.z - e.z, target.x - e.x);
       const turnRate = e.archetype === 'welder' ? 1.55 : 5.5;
       e.facingAngle = turnToward(e.facingAngle, angleToPlayer, turnRate * dt);
 
-      // เงาคนประกาศส่งคลื่นเสริมเกราะให้พวกเดียวกันทุก 6 วิ
       if (e.archetype === 'announcer' && e.specialCooldown <= 0) {
         e.aiPhase = 'windup';
-        e.aiTimer = 1.1; // ขัดจังหวะได้ด้วยสกิล 1!
+        e.aiTimer = 1.1;
         e.vx = 0;
         e.vz = 0;
         e.currentTelegraphId = 'announcer_buff';
         break;
       }
 
-      // เช็กเข้าระยะโจมตี
       if (distToPlayer <= tpl.attackRange && e.attackCooldown <= 0) {
         e.vx = 0;
         e.vz = 0;
         e.hitPlayerThisSwing = false;
 
         if (e.archetype === 'courier') {
-          // ย่อตัวเตรียมพุ่งตรง
           e.aiPhase = 'windup';
           e.aiTimer = 0.45;
           e.chargeDirX = Math.cos(angleToPlayer);
@@ -261,11 +297,11 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
             radius: 0,
             elapsed: 0,
             duration: 0.45,
-            damage: 0 // ดาเมจเกิดตอนพุ่งจริง
+            damage: 0
           });
-        } else if (e.archetype === 'welder') {
+        } else if (e.archetype === 'welder' || e.archetype === 'pier_smuggler') {
           e.aiPhase = 'windup';
-          e.aiTimer = 0.65;
+          e.aiTimer = e.archetype === 'welder' ? 0.65 : 0.52;
           const tgId = `tg_${state.nextEntityId++}`;
           e.currentTelegraphId = tgId;
           state.telegraphs.push({
@@ -277,9 +313,9 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
             angle: e.facingAngle,
             length: 0,
             width: 0,
-            radius: 2.5,
+            radius: e.archetype === 'welder' ? 2.5 : 2.9,
             elapsed: 0,
-            duration: 0.65,
+            duration: e.aiTimer,
             damage: tpl.damage
           });
         } else if (e.archetype === 'announcer') {
@@ -291,8 +327,8 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
             id: tgId,
             sourceEnemyId: e.id,
             shape: 'circle',
-            x: p.x,
-            z: p.z,
+            x: target.x,
+            z: target.z,
             angle: 0,
             length: 0,
             width: 0,
@@ -301,8 +337,28 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
             duration: 0.75,
             damage: tpl.damage
           });
+        } else if (e.archetype === 'pier_crane_boss') {
+          // มินิบอสคนคุมเครนท่าเรือ: ฟาดตู้เหล็กวงกว้าง 3.4m ตรงตำแหน่งผู้เล่น
+          e.aiPhase = 'windup';
+          e.aiTimer = 0.95;
+          e.facingAngle = angleToPlayer;
+          const tgId = `tg_${state.nextEntityId++}`;
+          e.currentTelegraphId = tgId;
+          state.telegraphs.push({
+            id: tgId,
+            sourceEnemyId: e.id,
+            shape: 'circle',
+            x: target.x,
+            z: target.z,
+            angle: 0,
+            length: 0,
+            width: 0,
+            radius: 3.1,
+            elapsed: 0,
+            duration: 0.95,
+            damage: tpl.damage
+          });
         } else if (e.archetype === 'boss_stationmaster') {
-          // บอสนายสถานี: ยกไฟแดงขีดแนวทางรถไฟล่วงหน้า 1.2 วิ!
           e.aiPhase = 'windup';
           e.aiTimer = 1.2;
           e.facingAngle = angleToPlayer;
@@ -324,12 +380,11 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
             duration: 1.2,
             damage: tpl.damage
           });
-          // เฟส 2: ลำโพงมุมสนามที่ยังไม่พังจะเล่นแนวโจมตีเดิมซ้ำในอีก 2.0 วินาที
           if (e.bossPhase === 2) {
             const liveSpeakers = state.enemies.filter(
               (s) => s.archetype === 'boss_speaker' && s.aiPhase !== 'dead'
             );
-            for (const sp of liveSpeakers) {
+            liveSpeakers.forEach((sp, idx) => {
               state.bossEchoes.push({
                 id: `echo_${state.nextEntityId++}`,
                 speakerId: sp.id,
@@ -338,20 +393,18 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
                 angle: angleToPlayer,
                 length: railLen,
                 width: railWidth,
-                delayTimer: 2.2, // 1.2s บอสตี + 1.0s รอ -> เตือน 1.0s แล้วระเบิด (รวมช้ากว่าบอส 2.0s)
+                delayTimer: 2.2 + idx * 0.85,
                 damage: Math.round(tpl.damage * 0.8)
               });
-            }
+            });
           }
         }
         break;
       }
 
-      // การเคลื่อนที่เข้าหาเป้าหมาย
       let desiredDirX = Math.cos(angleToPlayer);
       let desiredDirZ = Math.sin(angleToPlayer);
       if (e.archetype === 'courier') {
-        // เงาคนส่งของวิ่งซิกแซ็ก
         e.zigzagPhase += dt * 5.2;
         const perpX = -desiredDirZ;
         const perpZ = desiredDirX;
@@ -360,14 +413,13 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
         desiredDirX = (desiredDirX + perpX * zig) / m;
         desiredDirZ = (desiredDirZ + perpZ * zig) / m;
       } else if (e.archetype === 'announcer' && distToPlayer < 4.5) {
-        // ยืนแนวหลังรักษาระยะ
         desiredDirX = -desiredDirX * 0.65;
         desiredDirZ = -desiredDirZ * 0.65;
       }
 
       const px = e.x;
       const pz = e.z;
-      moveEnemySafe(e, desiredDirX * tpl.moveSpeed * dt, desiredDirZ * tpl.moveSpeed * dt, state.flags.breakerFlipped);
+      moveEnemySafe(e, desiredDirX * tpl.moveSpeed * moveMult * dt, desiredDirZ * tpl.moveSpeed * moveMult * dt, state.flags.breakerFlipped, state.tideHigh);
       e.vx = (e.x - px) / dt;
       e.vz = (e.z - pz) / dt;
       break;
@@ -379,7 +431,6 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
       e.aiTimer -= dt;
       if (e.aiTimer <= 0) {
         if (e.archetype === 'announcer' && e.currentTelegraphId === 'announcer_buff') {
-          // แจกเกราะให้เงาค้างในระยะ 9 เมตร
           for (const ally of state.enemies) {
             if (ally.aiPhase === 'dead' || ally.archetype === 'dummy' || ally.isDestructibleProp) continue;
             if (Math.hypot(ally.x - e.x, ally.z - e.z) <= 9.0) {
@@ -392,20 +443,23 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
           e.aiTimer = 0.55;
           e.currentTelegraphId = null;
         } else if (e.archetype === 'courier') {
-          // พุ่งตรงเร็ว 0.32 วิ
           e.aiPhase = 'attack';
           e.aiTimer = 0.32;
           e.hitPlayerThisSwing = false;
         } else if (e.archetype === 'boss_stationmaster') {
-          // จบคลื่นรถไฟ -> เปิดช่องสวน 2.0 วินาทีตามสเปก!
           e.aiPhase = 'recover';
           e.aiTimer = 2.0;
           e.attackCooldown = 2.4;
           e.currentTelegraphId = null;
+        } else if (e.archetype === 'pier_crane_boss') {
+          e.aiPhase = 'recover';
+          e.aiTimer = 1.5;
+          e.attackCooldown = 2.2;
+          e.currentTelegraphId = null;
         } else {
           e.aiPhase = 'recover';
           e.aiTimer = 0.7;
-          e.attackCooldown = e.archetype === 'welder' ? 1.8 : 2.2;
+          e.attackCooldown = e.archetype === 'welder' ? 1.8 : 2.1;
           e.currentTelegraphId = null;
         }
       }
@@ -413,22 +467,27 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
     }
 
     case 'attack': {
-      // เงาคนส่งของพุ่งตรง
       e.aiTimer -= dt;
-      const dashSpd = 12.5;
+      const dashSpd = 12.5 * moveMult;
       const px = e.x;
       const pz = e.z;
-      moveEnemySafe(e, e.chargeDirX * dashSpd * dt, e.chargeDirZ * dashSpd * dt, state.flags.breakerFlipped);
+      moveEnemySafe(e, e.chargeDirX * dashSpd * dt, e.chargeDirZ * dashSpd * dt, state.flags.breakerFlipped, state.tideHigh);
       e.vx = (e.x - px) / dt;
       e.vz = (e.z - pz) / dt;
 
-      if (!e.hitPlayerThisSwing && Math.hypot(p.x - e.x, p.z - e.z) <= e.radius + p.radius + 0.35) {
-        e.hitPlayerThisSwing = true;
-        applyDamageToPlayer(state, tpl.damage, e.x, e.z);
+      if (!e.hitPlayerThisSwing) {
+        const dmg = e.weakenTimer > 0 ? Math.max(1, Math.round(tpl.damage * (1 - e.weakenRatio))) : tpl.damage;
+        for (const pl of state.players) {
+          if (pl.hp <= 0 || isInSafeZone(pl.x, pl.z)) continue;
+          if (Math.hypot(pl.x - e.x, pl.z - e.z) <= e.radius + pl.radius + 0.35) {
+            e.hitPlayerThisSwing = true;
+            applyDamageToPlayer(state, dmg, e.x, e.z, pl, e);
+            break;
+          }
+        }
       }
 
       if (e.aiTimer <= 0) {
-        // เสียหลัก 0.9 วิให้ผู้เล่นสวนกลับได้!
         e.aiPhase = 'recover';
         e.aiTimer = 0.9;
         e.attackCooldown = 1.9;

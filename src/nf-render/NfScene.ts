@@ -1,7 +1,6 @@
-// ฉากโลก 3D ต่อเนื่อง 3 โซน เมืองท่าศิลาเวหา ("คืนคลื่นซ้อน")
-// 1. ลานวิทยุของวิทยาลัย (หอเสาอากาศสีแดง, พัดลมหมุน, สายสีเหลืองนำทาง, น้ำขังสะท้อนป้ายร้านซ่อมลุงเมฆ)
-// 2. ตลาดใต้ราง (ทางรถไฟยกระดับที่จางเมื่อบังกล้อง, แผงเหล็ก, รถเข็น, ผ้าใบ, ซอยแคบ 2 เส้น, เบรกเกอร์เปิดประตูทางลัด)
-// 3. สนามฟุตซอลริมคลอง (ไฟขาวสนามกีฬา, เส้นสนามบอกระยะ, รั้วริมคลอง, ลำโพง 2 มุมสนาม)
+// ฉากโลก 3D ต่อเนื่อง 4 โซน เมืองท่าศิลาเวหา (100m × 30m):
+// 1. ลานวิทยุของวิทยาลัย · 2. ตลาดใต้ราง · 3. สนามฟุตซอลริมคลอง · 4. ท่าเรือศิลาเวหา (น้ำขึ้น–น้ำลงเปลี่ยนทางเดินจริง + NPC ฝน)
+// พร้อมเรนเดอร์ผู้เล่น Co-op 1–4 คนแบบ Modular 3D เต็มรูปแบบ!
 
 import * as THREE from 'three';
 import { WORLD_NPCS, WORLD_OBSTACLES } from '../nf/data/mapData';
@@ -10,9 +9,8 @@ import { EnemyActor3D, ModularHeroRig, NpcActor3D, loadNfModelBundle, worldAngle
 import { NfCameraController } from './NfCamera';
 import { NfVfxLayer } from './NfVfx';
 
-// สร้างเทกซ์เจอร์พื้นผิวปูนเก่า รอยซ่อม และแอ่งน้ำขังสะท้อนแสง (Albedo + Roughness Map!)
 function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const w = 1536;
+  const w = 2048;
   const h = 640;
   const alb = document.createElement('canvas');
   alb.width = w;
@@ -24,19 +22,17 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
   rough.height = h;
   const rctx = rough.getContext('2d')!;
 
-  // แมปพิกัด X (-22..52 = 74m) -> 0..w, Z (-15..15 = 30m) -> 0..h
-  const toPxX = (x: number) => ((x + 22) / 74) * w;
+  // แมปพิกัด X (-22..78 = 100m) -> 0..w, Z (-15..15 = 30m) -> 0..h
+  const toPxX = (x: number) => ((x + 22) / 100) * w;
   const toPxZ = (z: number) => ((z + 15) / 30) * h;
 
-  // พื้นผิวเริ่มต้น: ปูนซีเมนต์เปียกโทนฟ้าหม่นยามค่ำ
   ctx.fillStyle = '#252c38';
   ctx.fillRect(0, 0, w, h);
-  rctx.fillStyle = '#c8c8c8'; // ผิวปูนหยาบ (roughness ~0.78)
+  rctx.fillStyle = '#c8c8c8';
   rctx.fillRect(0, 0, w, h);
 
-  // เกรนปูนและรอยซ่อมยางมะตอย
   let s = 314159;
-  for (let i = 0; i < 12000; i++) {
+  for (let i = 0; i < 15000; i++) {
     s = (s * 1664525 + 1013904223) >>> 0;
     const x = s % w;
     s = (s * 1664525 + 1013904223) >>> 0;
@@ -49,7 +45,6 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
   const z1Right = toPxX(4);
   ctx.fillStyle = '#2a313e';
   ctx.fillRect(0, 0, z1Right, h);
-  // ตารางรอยต่อแผ่นปูนลานวิทยาลัย
   ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
   ctx.lineWidth = 2;
   for (let x = -22; x <= 4; x += 2) {
@@ -66,7 +61,6 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
     ctx.lineTo(z1Right, pz);
     ctx.stroke();
   }
-  // ขอบทางเดินสีชัดเจน (เห็นง่ายเมื่อซูมออก!)
   ctx.strokeStyle = 'rgba(248, 250, 252, 0.35)';
   ctx.lineWidth = 5;
   ctx.strokeRect(toPxX(-20.5), toPxZ(-13.5), toPxX(3.2) - toPxX(-20.5), toPxZ(13.5) - toPxZ(-13.5));
@@ -76,7 +70,6 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
   const z2Right = toPxX(30);
   ctx.fillStyle = '#23252d';
   ctx.fillRect(z2Left, 0, z2Right - z2Left, h);
-  // เส้นทางเดินซอยเหนือ (Z -7) และซอยใต้ (Z +6) มีขอบเหลือง-ขาวชัดเจน
   ctx.fillStyle = '#2f343f';
   ctx.fillRect(z2Left, toPxZ(-9.6), z2Right - z2Left, toPxZ(-4.2) - toPxZ(-9.6));
   ctx.fillRect(z2Left, toPxZ(3.2), z2Right - z2Left, toPxZ(9.2) - toPxZ(3.2));
@@ -93,11 +86,11 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
 
   // ===== โซน 3: สนามฟุตซอลริมคลอง (X 30..52) =====
   const z3Left = toPxX(30);
-  ctx.fillStyle = '#183539'; // พื้นสนามปูนทาสีเขียวอมฟ้าแบบสนามฟุตซอลไทย!
-  ctx.fillRect(z3Left, 0, w - z3Left, h);
+  const z3Right = toPxX(52);
+  ctx.fillStyle = '#183539';
+  ctx.fillRect(z3Left, 0, z3Right - z3Left, h);
   ctx.fillStyle = '#1d4045';
   ctx.fillRect(toPxX(32), toPxZ(-11.8), toPxX(50) - toPxX(32), toPxZ(11.8) - toPxZ(-11.8));
-  // เส้นสนามฟุตซอลสีขาวคมชัด (ช่วยกะระยะหลบแนวรถไฟบอส!)
   ctx.strokeStyle = 'rgba(241, 245, 249, 0.85)';
   ctx.lineWidth = 5;
   ctx.strokeRect(toPxX(32.5), toPxZ(-11.2), toPxX(49.5) - toPxX(32.5), toPxZ(11.2) - toPxZ(-11.2));
@@ -108,32 +101,66 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
   ctx.beginPath();
   ctx.arc(toPxX(41), toPxZ(0), (3.2 / 30) * h, 0, Math.PI * 2);
   ctx.stroke();
-  // กรอบเขตโทษซ้าย-ขวา
   ctx.strokeRect(toPxX(32.5), toPxZ(-4.6), toPxX(36.2) - toPxX(32.5), toPxZ(4.6) - toPxZ(-4.6));
   ctx.strokeRect(toPxX(45.8), toPxZ(-4.6), toPxX(49.5) - toPxX(45.8), toPxZ(4.6) - toPxZ(-4.6));
 
-  // ===== แอ่งน้ำขังหลังฝนหยุด (Roughness ต่ำมาก = สะท้อนไฟส้ม-ฟ้าสวยสมจริง!) =====
+  // ===== โซน 4: ท่าเรือศิลาเวหา (X 52..78) =====
+  const z4Left = toPxX(52);
+  ctx.fillStyle = '#26303d'; // ลานปูนท่าเรือ
+  ctx.fillRect(z4Left, 0, w - z4Left, h);
+
+  // พื้นทะเลสีเข้มใต้ร่องน้ำและทางเดินต่ำ (X 62..70.6)
+  ctx.fillStyle = '#091f2e';
+  ctx.fillRect(toPxX(62.0), 0, toPxX(70.6) - toPxX(62.0), h);
+
+  // สะพานคอนกรีตสูงกลางท่าเรือ (แห้งตลอดเวลา Z -2.6..2.6)
+  ctx.fillStyle = '#3b4758';
+  ctx.fillRect(toPxX(61.8), toPxZ(-2.6), toPxX(70.8) - toPxX(61.8), toPxZ(2.6) - toPxZ(-2.6));
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(toPxX(61.8), toPxZ(-2.4), toPxX(70.8) - toPxX(61.8), toPxZ(2.4) - toPxZ(-2.4));
+
+  // ทางเดินไม้ระดับต่ำเหนือ–ใต้ (Z -11.4..-6.4 และ Z 6.4..11.4 — ลายแผ่นไม้ชัดเจน!)
+  for (const [z0, z1] of [[-11.6, -6.5], [6.5, 11.6]]) {
+    ctx.fillStyle = '#5c4028';
+    ctx.fillRect(toPxX(62.0), toPxZ(z0), toPxX(70.6) - toPxX(62.0), toPxZ(z1) - toPxZ(z0));
+    ctx.strokeStyle = '#362212';
+    ctx.lineWidth = 2;
+    for (let wx = 62.5; wx < 70.5; wx += 0.75) {
+      ctx.beginPath();
+      ctx.moveTo(toPxX(wx), toPxZ(z0));
+      ctx.lineTo(toPxX(wx), toPxZ(z1));
+      ctx.stroke();
+    }
+  }
+
+  // เส้นเตือนริมท่าด้านขวา (X 71..78)
+  ctx.strokeStyle = 'rgba(74, 222, 128, 0.55)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(toPxX(71.2), toPxZ(-12.5), toPxX(77.0) - toPxX(71.2), toPxZ(12.5) - toPxZ(-12.5));
+
+  // แอ่งน้ำขังสะท้อนแสง
   const puddles: Array<[number, number, number, number]> = [
     [-11.5, 6.8, 3.2, 1.8],
     [-8.5, 1.2, 2.8, 1.4],
-    [-13.0, -3.5, 2.5, 1.6],
     [7.5, 4.5, 3.0, 1.6],
     [15.5, -7.2, 3.4, 1.5],
     [22.5, 6.0, 3.2, 1.6],
-    [37.0, -3.0, 3.5, 2.0]
+    [37.0, -3.0, 3.5, 2.0],
+    [56.5, 2.5, 3.2, 1.8],
+    [74.0, -3.5, 2.8, 1.7]
   ];
   for (const [px, pz, rx, rz] of puddles) {
     const cx = toPxX(px);
     const cz = toPxZ(pz);
-    const radX = (rx / 74) * w;
+    const radX = (rx / 100) * w;
     const radZ = (rz / 30) * h;
 
-    ctx.fillStyle = 'rgba(14, 24, 42, 0.55)';
+    ctx.fillStyle = 'rgba(14, 24, 42, 0.52)';
     ctx.beginPath();
     ctx.ellipse(cx, cz, radX, radZ, 0.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Roughness map สีเข้มมาก (0.08) เฉพาะในแอ่งน้ำให้เงาสะท้อนไฟร้านส้มวิบวับ!
     rctx.fillStyle = '#141414';
     rctx.beginPath();
     rctx.ellipse(cx, cz, radX, radZ, 0.2, 0, Math.PI * 2);
@@ -174,18 +201,19 @@ export class NfSceneRenderer {
   public readonly vfx = new NfVfxLayer();
 
   private bundle!: NfModelBundle;
-  private heroRig!: ModularHeroRig;
+  private playerRigs = new Map<string, ModularHeroRig>();
   private enemyActors = new Map<string, EnemyActor3D>();
   private npcActors: NpcActor3D[] = [];
   private lootMeshes = new Map<string, THREE.Group>();
   private occluders: THREE.Mesh[] = [];
 
-  // ชิ้นส่วนฉากที่ขยับ/เปลี่ยนสถานะได้
   private fanBlades: THREE.Group | null = null;
   private towerBeacon: THREE.PointLight | null = null;
   private towerBeaconMesh: THREE.Mesh | null = null;
   private shortcutGateMesh: THREE.Mesh | null = null;
   private breakerLampMat: THREE.MeshStandardMaterial | null = null;
+  private tidalWaterMesh: THREE.Mesh | null = null;
+  private tideBuoyMats: THREE.MeshStandardMaterial[] = [];
   private alleyLamps: Array<{ light: THREE.PointLight; x: number; baseIntensity: number }> = [];
   private targetBeaconRing: THREE.Mesh;
 
@@ -209,10 +237,9 @@ export class NfSceneRenderer {
     this.cameraCtrl = new NfCameraController(w / Math.max(1, h));
 
     this.scene.background = new THREE.Color(0x0b1220);
-    this.scene.fog = new THREE.FogExp2(0x0b1220, 0.0155);
+    this.scene.fog = new THREE.FogExp2(0x0b1220, 0.0145);
     this.scene.add(this.vfx.root);
 
-    // วงชี้จุดหมายภารกิจบนพื้น (จางๆ ช่วยให้เห็นเป้าหมายถัดไปจากระยะไกล)
     const qbGeo = new THREE.RingGeometry(0.85, 1.05, 28);
     qbGeo.rotateX(-Math.PI / 2);
     this.targetBeaconRing = new THREE.Mesh(
@@ -232,34 +259,30 @@ export class NfSceneRenderer {
   public async init(state: WorldState): Promise<void> {
     this.bundle = await loadNfModelBundle();
     this.buildWorldEnvironment();
-    this.heroRig = new ModularHeroRig(this.bundle);
-    this.heroRig.syncEquipment(state.player.appearance, state.player.equipment);
-    this.scene.add(this.heroRig.root);
     this.spawnNpcs();
     this.sync(state, [], 0.016);
   }
 
   private buildWorldEnvironment(): void {
-    // 1. แสงหลักกลางคืนสีฟ้าหม่น + แสงดวงจันทร์สร้างเงาจริง (สว่างพอให้เห็นชุด 3D และพื้นเปียกชัด)
     const hemi = new THREE.HemisphereLight(0x8cb4e8, 0x222d40, 1.24);
     this.scene.add(hemi);
 
     const moonDir = new THREE.DirectionalLight(0xdceaff, 1.58);
-    moonDir.position.set(14, 28, 16);
+    moonDir.position.set(22, 30, 18);
     moonDir.castShadow = true;
     moonDir.shadow.mapSize.set(2048, 2048);
     moonDir.shadow.camera.near = 2;
-    moonDir.shadow.camera.far = 95;
-    moonDir.shadow.camera.left = -45;
-    moonDir.shadow.camera.right = 45;
-    moonDir.shadow.camera.top = 26;
-    moonDir.shadow.camera.bottom = -26;
+    moonDir.shadow.camera.far = 120;
+    moonDir.shadow.camera.left = -58;
+    moonDir.shadow.camera.right = 58;
+    moonDir.shadow.camera.top = 28;
+    moonDir.shadow.camera.bottom = -28;
     moonDir.shadow.bias = -0.0005;
     this.scene.add(moonDir);
 
-    // 2. พื้นโลกต่อเนื่อง 74m x 30m (ปูนเปียก + แอ่งน้ำขังสะท้อนแสง + สนามฟุตซอล)
+    // พื้นโลกต่อเนื่อง 4 โซน (100m × 30m: X -22..78)
     const { map, roughnessMap } = createWetNightWorldTextures();
-    const groundGeo = new THREE.PlaneGeometry(74, 30);
+    const groundGeo = new THREE.PlaneGeometry(100, 30);
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = new THREE.MeshStandardMaterial({
       map,
@@ -268,11 +291,10 @@ export class NfSceneRenderer {
       metalness: 0.14
     });
     const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.position.set(15, 0, 0);
+    ground.position.set(28, 0, 0);
     ground.receiveShadow = true;
     this.scene.add(ground);
 
-    // 3. สิ่งกีดขวางทั้งหมดตรงตาม WORLD_OBSTACLES เป๊ะ (ชนตรงภาพ 100%)
     const concreteMat = new THREE.MeshStandardMaterial({ color: 0x333c4b, roughness: 0.88, metalness: 0.08 });
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55, metalness: 0.65 });
     const fenceMat = new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.65, metalness: 0.6 });
@@ -280,6 +302,9 @@ export class NfSceneRenderer {
     const tarpBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.82 });
 
     for (const ob of WORLD_OBSTACLES) {
+      // ร่องน้ำและทางเดินจมน้ำแสดงด้วยผิวน้ำทะเลด้านล่างแทนกล่องทึบ
+      if (ob.isTidalSubmerged || ob.id.startsWith('pier_water_gap')) continue;
+
       const w = ob.maxX - ob.minX;
       const d = ob.maxZ - ob.minZ;
       const cx = (ob.minX + ob.maxX) * 0.5;
@@ -307,13 +332,12 @@ export class NfSceneRenderer {
         const pillar = new THREE.Mesh(new THREE.BoxGeometry(w, 6.2, d), concreteMat);
         pillar.position.set(cx, 3.1, cz);
         pillar.castShadow = true;
-        pillar.receiveShadow = true;
         this.scene.add(pillar);
         continue;
       }
 
-      if (ob.id.startsWith('fence_') || ob.id.startsWith('futsal_wall')) {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 2.3, d), fenceMat);
+      if (ob.id.startsWith('fence_') || ob.id.startsWith('futsal_wall') || ob.id.startsWith('pier_gate')) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 2.3, d), fenceMat.clone());
         wall.position.set(cx, 1.15, cz);
         wall.castShadow = true;
         this.scene.add(wall);
@@ -321,35 +345,50 @@ export class NfSceneRenderer {
         continue;
       }
 
-      if (ob.id === 'mek_shop' || ob.id === 'radio_booth') {
-        const h = ob.id === 'mek_shop' ? 3.5 : 2.9;
-        const bldg = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), concreteMat);
+      if (ob.id === 'mek_shop' || ob.id === 'radio_booth' || ob.id === 'pier_warehouse') {
+        const h = ob.id === 'mek_shop' ? 3.5 : ob.id === 'pier_warehouse' ? 4.2 : 2.9;
+        const bldg = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), concreteMat.clone());
         bldg.position.set(cx, h * 0.5, cz);
         bldg.castShadow = true;
         bldg.receiveShadow = true;
         this.scene.add(bldg);
         this.occluders.push(bldg);
 
-        // ป้ายร้านส้ม-เหลืองสะท้อนน้ำขัง!
         const signTex = ob.id === 'mek_shop'
           ? makeSignTexture('🔧 ร้านซ่อมลุงเมฆ', '#1c120a', '#f97316', '#fed7aa')
-          : makeSignTexture('📻 หน่วยวิทยุชุมชน 22.17', '#0c1628', '#38bdf8', '#e0f2fe');
+          : ob.id === 'pier_warehouse'
+            ? makeSignTexture('⚓ ท่าเรือศิลาเวหา', '#082026', '#4ade80', '#dcfce7')
+            : makeSignTexture('📻 หน่วยวิทยุชุมชน 22.17', '#0c1628', '#38bdf8', '#e0f2fe');
         const sign = new THREE.Mesh(
           new THREE.PlaneGeometry(3.8, 0.85),
           new THREE.MeshBasicMaterial({ map: signTex })
         );
-        sign.position.set(ob.maxX + 0.08, h - 0.55, cz);
-        sign.rotation.y = Math.PI * 0.5;
+        if (ob.id === 'pier_warehouse') {
+          sign.position.set(cx, h - 0.65, ob.maxZ + 0.08);
+        } else {
+          sign.position.set(ob.maxX + 0.08, h - 0.55, cz);
+          sign.rotation.y = Math.PI * 0.5;
+        }
         this.scene.add(sign);
         continue;
       }
 
+      if (ob.id === 'pier_container_s') {
+        const container = new THREE.Mesh(
+          new THREE.BoxGeometry(w, 2.7, d),
+          new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.65, metalness: 0.45 })
+        );
+        container.position.set(cx, 1.35, cz);
+        container.castShadow = true;
+        this.scene.add(container);
+        this.occluders.push(container);
+        continue;
+      }
+
       if (ob.id.startsWith('market_')) {
-        // แผงเหล็ก + หลังคาผ้าใบสีส้ม/น้ำเงิน (จางเมื่อบังกล้อง!)
         const table = new THREE.Mesh(new THREE.BoxGeometry(w, 1.05, d), steelMat);
         table.position.set(cx, 0.525, cz);
         table.castShadow = true;
-        table.receiveShadow = true;
         this.scene.add(table);
 
         const canopy = new THREE.Mesh(
@@ -361,7 +400,6 @@ export class NfSceneRenderer {
         this.scene.add(canopy);
         this.occluders.push(canopy);
 
-        // เสาเหล็ก 4 มุมแผง
         for (const sx of [ob.minX + 0.12, ob.maxX - 0.12]) {
           for (const sz of [ob.minZ + 0.12, ob.maxZ - 0.12]) {
             const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.55, 6), steelMat);
@@ -372,7 +410,6 @@ export class NfSceneRenderer {
         continue;
       }
 
-      // กล่องสิ่งปลูกสร้างทั่วไป (ฐานเสาอากาศ / ตู้ฝากของ / กระดานนัดทีม)
       const h = ob.id === 'party_board_stand' ? 2.4 : ob.id === 'locker_bank' ? 2.1 : 1.1;
       const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), concreteMat);
       box.position.set(cx, h * 0.5, cz);
@@ -380,7 +417,60 @@ export class NfSceneRenderer {
       this.scene.add(box);
     }
 
-    // 4. หอเสาอากาศวิทยุสีแดงสูง 18m (จุดสังเกตหลักมองเห็นจากทุกโซน!)
+    // ผิวน้ำทะเลที่ขึ้น–ลงจริงในโซน 4 ท่าเรือ (X 62..70.6) — น้ำขึ้นท่วมทางเดินไม้ต่ำเหนือ/ใต้!
+    const waterGeo = new THREE.PlaneGeometry(8.8, 30.0);
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x0e4f6e,
+      emissive: 0x06283d,
+      emissiveIntensity: 0.45,
+      roughness: 0.12,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.78,
+      polygonOffset: true,
+      polygonOffsetFactor: -1
+    });
+    this.tidalWaterMesh = new THREE.Mesh(waterGeo, waterMat);
+    this.tidalWaterMesh.position.set(66.3, -0.18, 0);
+    this.scene.add(this.tidalWaterMesh);
+
+    // สะพานคอนกรีตสูงกลางท่าเรือ (ยกสูงพ้นน้ำ Y = 0.24 แห้งเสมอ!)
+    const bridge = new THREE.Mesh(
+      new THREE.BoxGeometry(9.2, 0.36, 5.1),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.75 })
+    );
+    bridge.position.set(66.3, 0.18, 0);
+    bridge.receiveShadow = true;
+    this.scene.add(bridge);
+
+    // ทุ่นไฟบอกระดับน้ำ 2 ฝั่ง (สีเขียว = น้ำลงข้ามทางต่ำได้, สีแดง = น้ำขึ้นจมทางต่ำ!)
+    for (const [bx, bz] of [[61.8, -8.5], [61.8, 8.5], [70.8, -8.5], [70.8, 8.5]]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.7, 8), steelMat);
+      pole.position.set(bx, 0.85, bz);
+      this.scene.add(pole);
+
+      const mat = new THREE.MeshStandardMaterial({ color: 0x4ade80, emissive: 0x4ade80, emissiveIntensity: 1.5 });
+      this.tideBuoyMats.push(mat);
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), mat);
+      lamp.position.set(bx, 1.8, bz);
+      this.scene.add(lamp);
+    }
+
+    // โครงเครนเหล็กท่าเรือสูงเด่นฝั่งตะวันออก (จุดสังเกตโซน 4!)
+    const craneMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5, metalness: 0.65 });
+    for (const cz of [-10.5, 10.5]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.7, 9.5, 0.7), craneMat);
+      leg.position.set(75.5, 4.75, cz);
+      leg.castShadow = true;
+      this.scene.add(leg);
+    }
+    const craneBeam = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 22.0), craneMat.clone());
+    craneBeam.position.set(75.5, 9.5, 0);
+    this.scene.add(craneBeam);
+    this.occluders.push(craneBeam);
+
+    // หอเสาอากาศวิทยุสีแดง (โซน 1)
     const towerGroup = new THREE.Group();
     towerGroup.position.set(-14.4, 1.1, -9.9);
     const redTowerMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45, metalness: 0.55 });
@@ -396,10 +486,7 @@ export class NfSceneRenderer {
       part.castShadow = true;
       towerGroup.add(part);
     }
-    this.towerBeaconMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.35, 12, 10),
-      new THREE.MeshBasicMaterial({ color: 0xff2244 })
-    );
+    this.towerBeaconMesh = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 10), new THREE.MeshBasicMaterial({ color: 0xff2244 }));
     this.towerBeaconMesh.position.y = 16.9;
     towerGroup.add(this.towerBeaconMesh);
 
@@ -408,22 +495,21 @@ export class NfSceneRenderer {
     towerGroup.add(this.towerBeacon);
     this.scene.add(towerGroup);
 
-    // 5. สายไฟสีเหลืองเรืองแสงบนพื้นนำทางจากจุดเกิด -> โต๊ะวิทยุ -> พี่บัว!
-    const cablePts = [
+    // สายไฟสีเหลืองนำทาง
+    const cableCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(-13.8, 0.08, 9.2),
       new THREE.Vector3(-13.0, 0.08, 6.2),
       new THREE.Vector3(-10.2, 0.08, 4.8),
       new THREE.Vector3(-7.6, 0.08, 3.2),
       new THREE.Vector3(-5.6, 0.08, 2.2)
-    ];
-    const cableCurve = new THREE.CatmullRomCurve3(cablePts);
+    ]);
     const cableMesh = new THREE.Mesh(
       new THREE.TubeGeometry(cableCurve, 36, 0.075, 6, false),
       new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.75, roughness: 0.4 })
     );
     this.scene.add(cableMesh);
 
-    // 6. พัดลมเก่าหมุนเหนือโต๊ะวิทยุตอนเปิดเกม
+    // พัดลมเก่าหมุนเหนือโต๊ะวิทยุ
     const fanBase = new THREE.Group();
     fanBase.position.set(-13.8, 2.2, 6.0);
     this.fanBlades = new THREE.Group();
@@ -436,7 +522,7 @@ export class NfSceneRenderer {
     fanBase.add(this.fanBlades);
     this.scene.add(fanBase);
 
-    // 7. ทางรถไฟยกระดับพาดเหนือตลาดใต้ราง (จางอัตโนมัติเมื่อบังกล้อง!)
+    // ทางรถไฟยกระดับเหนือตลาด
     const viaductDeck = new THREE.Mesh(
       new THREE.BoxGeometry(27.5, 0.85, 5.2),
       new THREE.MeshStandardMaterial({ color: 0x262e3d, roughness: 0.9 })
@@ -446,50 +532,42 @@ export class NfSceneRenderer {
     this.scene.add(viaductDeck);
     this.occluders.push(viaductDeck);
 
-    // 8. กล่องเบรกเกอร์ตลาดใต้ราง (เปลี่ยนจากแดง -> เขียวเมื่อสับแล้ว!)
-    const brkBox = new THREE.Mesh(
-      new THREE.BoxGeometry(0.7, 1.35, 0.45),
-      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4 })
-    );
+    // เบรกเกอร์ตลาดใต้ราง
+    const brkBox = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.35, 0.45), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4 }));
     brkBox.position.set(20.0, 0.68, -12.3);
     this.scene.add(brkBox);
 
-    this.breakerLampMat = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xef4444,
-      emissiveIntensity: 1.5
-    });
+    this.breakerLampMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.5 });
     const brkLamp = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), this.breakerLampMat);
     brkLamp.position.set(20.0, 1.55, -12.1);
     this.scene.add(brkLamp);
 
-    // 9. แสงไฟส้มร้านค้า / ไฟซอย (ดับไล่จากไกลมาใกล้ตอนเปิดเกม!) / ไฟขาวสนามฟุตซอล
+    // แสงไฟทั้ง 4 โซน
     const lampDefs: Array<[number, number, number, number, number]> = [
-      [-12.2, 4.2, 9.6, 0xfbbf24, 3.8],  // ไฟอุ่นตรงจุดเกิดและโต๊ะวิทยุ (ส่องตัวละครชัดตอนสร้างตัว!)
-      [-13.5, 3.8, -1.0, 0xf97316, 4.4], // ไฟส้มร้านลุงเมฆ
-      [-6.5, 4.2, 2.2, 0x38bdf8, 3.6],   // ไฟโต๊ะพี่บัว
-      [-1.2, 4.2, -5.5, 0xfacc15, 3.0],  // ไฟลานหุ่นซ้อม
-      [9.5, 4.8, 5.8, 0xf59e0b, 3.8],    // ไฟส้มตลาดซอยใต้
-      [18.5, 4.8, -7.0, 0xf59e0b, 3.8],  // ไฟส้มตลาดซอยเหนือ
-      [25.5, 4.8, 1.0, 0xf59e0b, 3.6],   // ไฟท้ายตลาด
-      [35.5, 7.5, -10.5, 0xe0f2fe, 6.4], // ไฟขาวสนามฟุตซอล
-      [46.5, 7.5, 10.5, 0xe0f2fe, 6.4]   // ไฟขาวสนามฟุตซอล
+      [-12.2, 4.2, 9.6, 0xfbbf24, 3.8],
+      [-13.5, 3.8, -1.0, 0xf97316, 4.4],
+      [-6.5, 4.2, 2.2, 0x38bdf8, 3.6],
+      [-1.2, 4.2, -5.5, 0xfacc15, 3.0],
+      [9.5, 4.8, 5.8, 0xf59e0b, 3.8],
+      [18.5, 4.8, -7.0, 0xf59e0b, 3.8],
+      [25.5, 4.8, 1.0, 0xf59e0b, 3.6],
+      [35.5, 7.5, -10.5, 0xe0f2fe, 6.4],
+      [46.5, 7.5, 10.5, 0xe0f2fe, 6.4],
+      [58.0, 5.2, -5.5, 0x4ade80, 4.2], // ไฟเขียวท่าเรือจุดพี่ฝน
+      [74.5, 7.2, 0.0, 0xf59e0b, 5.4]   // ไฟเครนปลายท่าเรือ
     ];
     for (const [lx, ly, lz, color, intensity] of lampDefs) {
-      const pt = new THREE.PointLight(color, intensity, 19, 1.35);
+      const pt = new THREE.PointLight(color, intensity, 20, 1.35);
       pt.position.set(lx, ly, lz);
       this.scene.add(pt);
       this.alleyLamps.push({ light: pt, x: lx, baseIntensity: intensity });
 
-      const bulb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.18, 8, 6),
-        new THREE.MeshBasicMaterial({ color })
-      );
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), new THREE.MeshBasicMaterial({ color }));
       bulb.position.set(lx, ly + 0.15, lz);
       this.scene.add(bulb);
     }
 
-    // 10. โกลฟุตซอล + รั้วริมคลองฝั่งตะวันออก
+    // โกลฟุตซอล
     const goalMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.4, roughness: 0.4 });
     for (const gx of [32.3, 49.7]) {
       const bar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 3.8), goalMat);
@@ -506,28 +584,31 @@ export class NfSceneRenderer {
   private spawnNpcs(): void {
     for (const npc of WORLD_NPCS) {
       if (npc.kind !== 'npc' || !npc.modelSource) continue;
-      const colors = npc.id === 'npc_bua'
-        ? { main: '#1e3a5f', sub: '#f8fafc', accent: '#38bdf8' }
-        : { main: '#4b3621', sub: '#fdba74', accent: '#f97316' };
+      const colors =
+        npc.id === 'npc_bua'
+          ? { main: '#1e3a5f', sub: '#f8fafc', accent: '#38bdf8' }
+          : npc.id === 'npc_fon'
+            ? { main: '#14532d', sub: '#dcfce7', accent: '#4ade80' }
+            : { main: '#4b3621', sub: '#fdba74', accent: '#f97316' };
+
       const actor = new NpcActor3D(this.bundle, npc.modelSource, colors);
       actor.root.position.set(npc.x, 0, npc.z);
       actor.root.rotation.y = worldAngleToYaw(npc.facingAngle);
 
-      // ป้ายชื่อลอยเหนือหัว NPC
       const c = document.createElement('canvas');
-      c.width = 256;
+      c.width = 280;
       c.height = 64;
       const ctx = c.getContext('2d')!;
       ctx.font = '800 24px "Kanit", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fef08a';
-      ctx.fillText(npc.nameTh, 128, 26);
-      ctx.font = '600 16px "Kanit", sans-serif';
+      ctx.fillText(npc.nameTh, 140, 26);
+      ctx.font = '600 15px "Kanit", sans-serif';
       ctx.fillStyle = '#93c5fd';
-      ctx.fillText(`[F] ${npc.roleTh}`, 128, 50);
+      ctx.fillText(`[F] ${npc.roleTh}`, 140, 50);
       const tex = new THREE.CanvasTexture(c);
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
-      sp.scale.set(2.3, 0.58, 1);
+      sp.scale.set(2.5, 0.58, 1);
       sp.position.set(0, 2.4, 0);
       actor.root.add(sp);
 
@@ -588,7 +669,6 @@ export class NfSceneRenderer {
     }
   }
 
-  // หา Enemy ID จากการคลิกเมาส์บนจอ 3D
   public pickEnemyAtClient(state: WorldState, clientX: number, clientY: number): string | null {
     const pt = this.cameraCtrl.clientToWorldPoint(this.canvas, clientX, clientY, true);
     if (!pt) return null;
@@ -606,7 +686,6 @@ export class NfSceneRenderer {
   }
 
   public sync(state: WorldState, events: readonly WorldEvent[], dt: number): void {
-    // 1. เอฟเฟกต์เปิดเกม: ไฟซอยดับไล่จากไกลมาใกล้ช่วง 0..2.2 วิ แล้วติดกลับมาสลัวๆ
     for (const lamp of this.alleyLamps) {
       if (!state.flags.introDone && state.flags.introElapsed < 2.6) {
         const waveX = 48 - state.flags.introElapsed * 28;
@@ -624,18 +703,46 @@ export class NfSceneRenderer {
       this.towerBeaconMesh.scale.setScalar(0.85 + blink * 0.35);
     }
 
-    // 2. ประตูทางลัดเปิดออกจริง + ไฟเบรกเกอร์เปลี่ยนเป็นสีเขียว
-    if (this.shortcutGateMesh) {
-      this.shortcutGateMesh.visible = !state.flags.breakerFlipped;
-    }
+    if (this.shortcutGateMesh) this.shortcutGateMesh.visible = !state.flags.breakerFlipped;
     if (this.breakerLampMat) {
       const hex = state.flags.breakerFlipped ? 0x4ade80 : 0xef4444;
       this.breakerLampMat.color.setHex(hex);
       this.breakerLampMat.emissive.setHex(hex);
     }
 
-    // 3. อัปเดตตัวละครพระเอก, NPC, ศัตรู และของตกพื้น
-    this.heroRig.sync(state.player, dt);
+    // อัปเดตระดับน้ำขึ้น–ลงจริงในโซน 4 ท่าเรือ (หลีกเลี่ยงจุด coplanar y=0 พอดีด้วย offset เบาๆ)
+    if (this.tidalWaterMesh) {
+      const rawY = -0.22 + state.tideLevel * 0.46 + Math.sin(state.time * 2.5) * 0.015;
+      this.tidalWaterMesh.position.y = Math.abs(rawY) < 0.025 ? (rawY >= 0 ? 0.025 : -0.025) : rawY;
+    }
+    const buoyHex = state.tideHigh ? 0xf43f5e : 0x4ade80;
+    for (const bm of this.tideBuoyMats) {
+      bm.color.setHex(buoyHex);
+      bm.emissive.setHex(buoyHex);
+    }
+
+    // อัปเดตผู้เล่นทั้งหมด 1–4 คน (ตัวเรา + เพื่อน Co-op ทุกคน!)
+    const activePlayerIds = new Set<string>();
+    for (const pl of state.players) {
+      activePlayerIds.add(pl.id);
+      let rig = this.playerRigs.get(pl.id);
+      if (!rig) {
+        rig = new ModularHeroRig(this.bundle, pl.id !== state.player.id);
+        this.scene.add(rig.root);
+        this.playerRigs.set(pl.id, rig);
+      } else {
+        rig.setShowNameTag(pl.id !== state.player.id);
+      }
+      rig.sync(pl, dt);
+    }
+    for (const [pid, rig] of this.playerRigs) {
+      if (!activePlayerIds.has(pid)) {
+        this.scene.remove(rig.root);
+        rig.dispose();
+        this.playerRigs.delete(pid);
+      }
+    }
+
     for (const npc of this.npcActors) npc.update(dt);
 
     const boss = state.enemies.find((e) => e.archetype === 'boss_stationmaster');
@@ -653,15 +760,14 @@ export class NfSceneRenderer {
 
     this.syncLootDrops(state, state.time);
 
-    // 4. VFX (รอยเสียง Q, พื้นที่อันตรายศัตรู, สปาร์ก, ตัวเลขดาเมจ)
     for (const ev of events) {
-      this.vfx.handleEvent(ev);
+      this.vfx.handleEvent(ev, state.player.id, state.allyVfxReduced);
     }
-    this.vfx.syncSoundTrace(state.soundTrace, state.time);
+    this.vfx.syncSoundTraces(state.soundTraces, state.time);
+    this.vfx.syncTripwires(state.tripwires);
     this.vfx.syncTelegraphs(state.telegraphs);
     this.vfx.update(dt);
 
-    // 5. วงนำทางภารกิจบนพื้น (วางที่เป้าหมายปัจจุบันแบบไม่รบกวนสายตา)
     const beaconPos: Record<string, [number, number]> = {
       intro_bua: [-5.4, 2.2],
       practice_trace: [-1.2, -5.5],
@@ -669,18 +775,15 @@ export class NfSceneRenderer {
       upgrade_baton: [-14.2, -1.0],
       defeat_boss: [44.5, 0.0],
       deliver_tape: [-5.4, 2.2],
-      completed: [-5.4, 2.2]
+      completed: [58.6, -7.2] // นำทางไปพบ "ฝน" ที่ท่าเรือศิลาเวหา!
     };
     const bp = beaconPos[state.questStage];
-    if (bp && state.questStage !== 'completed') {
+    if (bp) {
       this.targetBeaconRing.visible = true;
       this.targetBeaconRing.position.set(bp[0], 0.09, bp[1]);
       this.targetBeaconRing.scale.setScalar(1 + Math.sin(state.time * 4) * 0.14);
-    } else {
-      this.targetBeaconRing.visible = false;
     }
 
-    // 6. กล้อง 40° + ซ่อนหลังคาบังตัวละคร + เรนเดอร์!
     this.cameraCtrl.update(
       state.player.x,
       state.player.z,

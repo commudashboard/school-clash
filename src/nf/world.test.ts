@@ -7,7 +7,7 @@ import { WORLD_NPCS } from './data/mapData';
 import { findPath } from './nav';
 import { addItemToInventory, getItemQty } from './progression';
 import { applySerializedSave, serializeWorldSave } from './save';
-import { createWorldState, stepWorldFrame } from './world';
+import { addPlayerToWorld, createWorldState, removePlayerFromWorld, stepWorldFrame } from './world';
 import aiSrc from './ai.ts?raw';
 import combatSrc from './combat.ts?raw';
 import worldSrc from './world.ts?raw';
@@ -281,5 +281,240 @@ describe('คืนคลื่นซ้อน (Night Frequency) — Pure Determ
     expect(r30.attacks).toBeGreaterThan(8);
     expect(r30.attacks).toBe(r60.attacks);
     expect(r30.totalDmg).toBe(r60.totalDmg);
+  });
+
+  // ===== PHASE 2 TESTS: 4 อาวุธ × 16 สกิล + ท่าเรือน้ำขึ้นลง + Co-op 2–4 คน =====
+
+  it('Phase 2 กระบองสกิล 3 (รับแล้วคืน) ป้องกัน+สวนกลับ+คืนกำลัง และสกิล 4 (ปิดวง) ดึงศัตรูเข้ากลาง', () => {
+    const state = createWorldState();
+    const c1 = state.enemies.find((e) => e.id === 'market_courier_1')!;
+    state.player.x = 12;
+    state.player.z = 6;
+    c1.x = 13.6;
+    c1.z = 6;
+    state.player.stamina = 60;
+
+    // กด [3] รับแล้วคืน (ใช้ 15 ST -> เหลือ 45) แล้วโดนโจมตีภายใน 0.6 วิ -> ต้องไม่เสียเลือด, คืน +30 ST, สวนดาเมจ!
+    stepWorldFrame(state, [{ type: 'useSkill', slot: 3, aimAngle: 0 }], 1 / 60);
+    const hpBefore = state.player.hp;
+    const c1HpBefore = c1.hp;
+    state.telegraphs.push({
+      id: 'test_parry_hit',
+      sourceEnemyId: c1.id,
+      shape: 'circle',
+      x: 12,
+      z: 6,
+      angle: 0,
+      length: 0,
+      width: 0,
+      radius: 2,
+      elapsed: 0.05,
+      duration: 0.06,
+      damage: 25
+    });
+    advanceSeconds(state, 0.1, 60);
+    expect(state.player.hp).toBe(hpBefore);
+    expect(state.player.stamina).toBeGreaterThanOrEqual(70);
+    expect(c1.hp).toBeLessThan(c1HpBefore);
+
+    // กด [4] ปิดวง -> ดึงศัตรูเข้ามาใกล้ศูนย์กลางและสร้างรอยเสียงวงกลม
+    advanceSeconds(state, 0.7, 60);
+    c1.hp = 60;
+    c1.x = 14.8;
+    c1.z = 6;
+    const distBefore = Math.hypot(c1.x - state.player.x, c1.z - state.player.z);
+    stepWorldFrame(state, [{ type: 'useSkill', slot: 4, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.9, 60);
+    const distAfter = Math.hypot(c1.x - state.player.x, c1.z - state.player.z);
+    expect(distAfter).toBeLessThan(distBefore - 0.5);
+    expect(state.soundTrace?.shape).toBe('circle');
+  });
+
+  it('Phase 2 เครื่องยิงหมุดแม่เหล็กหยุดที่กำแพง, เจาะแนวสร้างรอยเส้นตรง, ปักสายสะดุดและถอนหมุดได้จริง', () => {
+    const state = createWorldState();
+    stepWorldFrame(state, [{ type: 'equipItem', itemId: 'weapon_rail_spike' }], 1 / 60);
+    expect(state.player.weaponKind).toBe('railgun');
+
+    // ยิงใส่กำแพงรั้ว (X = 3.4) จาก X = 1.5 -> ศัตรูหลังกำแพง X = 7.0 ต้องไม่โดน!
+    const c1 = state.enemies.find((e) => e.id === 'market_courier_1')!;
+    state.player.x = 1.5;
+    state.player.z = 6.2;
+    c1.x = 7.0;
+    c1.z = 6.2;
+    stepWorldFrame(state, [{ type: 'useSkill', slot: 1, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.5, 60);
+    expect(c1.hp).toBe(60);
+
+    // ยิงเจาะแนว [2] ในซอยโล่งโดน 2 ตัวพร้อมกัน + สร้างรอยเสียงเส้นตรง (rect)
+    state.player.x = 10.0;
+    state.player.z = 6.2;
+    c1.x = 13.5;
+    c1.z = 6.2;
+    const c2 = state.enemies.find((e) => e.id === 'market_courier_2')!;
+    c2.x = 16.5;
+    c2.z = 6.2;
+    stepWorldFrame(state, [{ type: 'useSkill', slot: 2, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 1.15, 60);
+    expect(c1.hp).toBeLessThan(60);
+    expect(c2.hp).toBeLessThan(60);
+    expect(state.soundTrace?.shape).toBe('rect');
+
+    // สกิล 3 สายสะดุด + สกิล 4 ถอนหมุดทำดาเมจตามเส้นกลับ
+    state.player.stamina = 100;
+    stepWorldFrame(state, [{ type: 'useSkill', slot: 3, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.6, 60);
+    expect(state.tripwires.length).toBe(1);
+    const c1BeforeRecall = c1.hp;
+    c1.x = 12.2;
+    c1.z = 6.2;
+    stepWorldFrame(state, [{ type: 'useSkill', slot: 4, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.65, 60);
+    expect(state.tripwires.length).toBe(0);
+    expect(c1.hp).toBeLessThan(c1BeforeRecall);
+  });
+
+  it('Phase 2 ท่าเรือศิลาเวหา: น้ำลงเดินทางไม้ต่ำเหนือได้ และเมื่อน้ำขึ้น A* เปลี่ยนเส้นทางข้ามสะพานกลางอัตโนมัติ', () => {
+    const lowPath = findPath(60.0, -8.5, 73.0, -8.5, 0.48, true, false);
+    // ช่วงน้ำลง เดินผ่านทางไม้ต่ำเหนือ (Z < -5) ได้ตรงๆ
+    expect(lowPath.every((pt) => pt.z < -4.5)).toBe(true);
+
+    const highPath = findPath(60.0, -8.5, 73.0, -8.5, 0.48, true, true);
+    // ช่วงน้ำขึ้น ทางไม้ต่ำจมน้ำ ต้องอ้อมมาข้ามสะพานกลาง (|Z| < 3)
+    expect(highPath.some((pt) => Math.abs(pt.z) < 2.8)).toBe(true);
+  });
+
+  it('Phase 2 Co-op 2 คน: กด Q ใช้รอยเสียงแชร์พร้อมกันเกิดผลครั้งเดียว + สายฮีลส้อมเสียง & สายโล่ได้รับรางวัลร่วมกัน', () => {
+    const state = createWorldState({ name: 'แทงก์' });
+    const healer = addPlayerToWorld(state, 'player_2', 'หมอคลื่น')!;
+
+    // ให้ Player 1 ถือโล่ล้อเหล็ก, Player 2 ถือส้อมเสียงยาว
+    stepWorldFrame(state, [
+      { type: 'equipItem', actorId: 'player_1', itemId: 'weapon_wheel_shield' },
+      { type: 'equipItem', actorId: 'player_2', itemId: 'weapon_tuning_fork' }
+    ], 1 / 60);
+    expect(state.player.weaponKind).toBe('shield');
+    expect(healer.weaponKind).toBe('tuning_fork');
+
+    // ตั้งตำแหน่งใกล้ศัตรูในตลาด
+    const c1 = state.enemies.find((e) => e.id === 'market_courier_1')!;
+    state.player.x = 12;
+    state.player.z = 6;
+    state.player.hp = 70;
+    healer.x = 10.5;
+    healer.z = 6;
+    c1.x = 13.5;
+    c1.z = 6;
+
+    // 1. Player 2 กด [1] ปรับคลื่น ฮีลเพื่อน (ไม่ได้ตีศัตรูเลย!) -> Player 1 เลือดเพิ่ม และ Healer ได้แต้ม healing
+    stepWorldFrame(state, [{ type: 'useSkill', actorId: 'player_2', slot: 1, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.6, 60);
+    expect(state.player.hp).toBeGreaterThan(70);
+    expect(healer.contribution.healing).toBeGreaterThan(0);
+
+    // 2. Player 1 กด [3] เรียกสายตา -> ศัตรูล็อกเป้ามาหาแทงก์ + ได้โล่ตัวเอง
+    stepWorldFrame(state, [{ type: 'useSkill', actorId: 'player_1', slot: 3, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.55, 60);
+    expect(c1.tauntTargetId).toBe('player_1');
+    expect(state.player.shieldHp).toBeGreaterThan(0);
+
+    // 3. Player 1 สร้างรอยเสียงแชร์ด้วยสกิล [4] ป้อมเคลื่อนที่ แล้วทั้ง 2 คนกด Q พร้อมกัน -> เกิดผลเพียง 1 ครั้งเท่านั้น!
+    state.player.stamina = 100;
+    stepWorldFrame(state, [{ type: 'useSkill', actorId: 'player_1', slot: 4, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.7, 60);
+    expect(state.soundTraces.length).toBe(1);
+    state.events = [];
+
+    stepWorldFrame(state, [
+      { type: 'triggerTrace', actorId: 'player_1' },
+      { type: 'triggerTrace', actorId: 'player_2' }
+    ], 1 / 60);
+    advanceSeconds(state, 0.55, 60);
+    const fired = state.events.filter((e) => e.type === 'traceFired');
+    expect(fired.length).toBe(1);
+
+    // 4. Player 1 ปิดฉากศัตรู -> Healer (Player 2) ต้องได้รับ EXP และเศษโลหะร่วมกัน!
+    const healerExpBefore = healer.exp;
+    c1.hp = 5;
+    stepWorldFrame(state, [{ type: 'basicAttack', actorId: 'player_1', aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.5, 60);
+    expect(c1.aiPhase).toBe('dead');
+    expect(healer.exp).toBeGreaterThan(healerExpBefore);
+    expect(getItemQty(state, 'scrap_metal', healer)).toBeGreaterThan(0);
+  });
+
+  it('Phase 2 Audit Regressions: บอสที่ปราบแล้วไม่คืนชีพเมื่อผู้เล่นตายภายหลัง, Host หลุดไม่ทิ้งเงา, และโล่ตั้งแนวกันเฉพาะด้านหน้า', () => {
+    const state = createWorldState({ name: 'โฮสต์' });
+    const p2 = addPlayerToWorld(state, 'player_2', 'ผู้ช่วย')!;
+
+    // 1. ปราบบอสฟุตซอลแล้ว -> ตายทีหลังที่ท่าเรือ บอสฟุตซอลต้องยังคงตายอยู่!
+    const boss = state.enemies.find((e) => e.id === 'boss_stationmaster')!;
+    boss.hp = 5;
+    state.player.x = boss.x - 1.5;
+    state.player.z = boss.z;
+    stepWorldFrame(state, [{ type: 'useSkill', slot: 2, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.85, 60);
+    expect(state.flags.bossDefeated).toBe(true);
+    expect(boss.aiPhase).toBe('dead');
+
+    state.player.x = 60;
+    state.player.z = 0;
+    state.player.hp = 5;
+    state.telegraphs.push({
+      id: 'pier_fatal',
+      sourceEnemyId: 'pier_crane_boss',
+      shape: 'circle',
+      x: 60,
+      z: 0,
+      angle: 0,
+      length: 0,
+      width: 0,
+      radius: 3,
+      elapsed: 0.99,
+      duration: 1.0,
+      damage: 80
+    });
+    advanceSeconds(state, 0.05, 60);
+    expect(boss.aiPhase).toBe('dead');
+    expect(boss.hp).toBe(0);
+
+    // 2. Host (player_1) หลุดจากห้อง -> ถูกลบออกจริง และ player_2 ขึ้นเป็น state.player แทน!
+    removePlayerFromWorld(state, 'player_1');
+    expect(state.players.length).toBe(1);
+    expect(state.player.id).toBe(p2.id);
+
+    // 3. โล่ตั้งแนวกันเฉพาะด้านหน้า (facingAngle = 0) และสะท้อนโดยไม่ติด isTraceReplay
+    stepWorldFrame(state, [{ type: 'equipItem', actorId: p2.id, itemId: 'weapon_wheel_shield' }], 1 / 60);
+    p2.x = 12;
+    p2.z = 6;
+    p2.facingAngle = 0; // หันไปทาง +X
+    const c1 = state.enemies.find((e) => e.id === 'market_courier_1')!;
+    c1.x = 14;
+    c1.z = 6;
+    stepWorldFrame(state, [{ type: 'useSkill', actorId: p2.id, slot: 2, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.2, 60);
+    expect(p2.guardTimer).toBeGreaterThan(0);
+
+    // โดนตีจากด้านหน้า (+X) -> ลดดาเมจ 75% และสะท้อน isReflect === true, isTraceReplay === false!
+    state.events = [];
+    const hpBeforeFront = p2.hp;
+    state.telegraphs.push({
+      id: 'front_hit',
+      sourceEnemyId: c1.id,
+      shape: 'circle',
+      x: 14,
+      z: 6,
+      angle: 0,
+      length: 0,
+      width: 0,
+      radius: 3,
+      elapsed: 0.05,
+      duration: 0.06,
+      damage: 40
+    });
+    advanceSeconds(state, 0.05, 60);
+    expect(hpBeforeFront - p2.hp).toBeLessThanOrEqual(12);
+    const reflectHit = state.events.find((e) => e.type === 'hit' && e.isReflect);
+    expect(reflectHit).toBeDefined();
+    expect(reflectHit && reflectHit.type === 'hit' ? reflectHit.isTraceReplay : true).toBe(false);
   });
 });

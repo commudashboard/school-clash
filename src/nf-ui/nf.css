@@ -318,10 +318,91 @@ html, body {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
+/* ===== PARTY HUD & CHAT (PHASE 2 CO-OP) ===== */
+.nf-party-box {
+  position: absolute;
+  top: 220px;
+  left: 16px;
+  width: 268px;
+  background: rgba(11, 18, 32, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-left: 4px solid var(--nf-cyan);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.nf-party-box.hidden {
+  display: none;
+}
+
+.nf-party-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.nf-party-meta {
+  display: flex;
+  justify-content: space-between;
+  color: #e0f2fe;
+  font-weight: 700;
+}
+
+.nf-chat-box {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  width: 288px;
+  background: rgba(9, 14, 26, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 10px;
+  padding: 8px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nf-chat-box.hidden {
+  display: none;
+}
+
+.nf-chat-log {
+  max-height: 112px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: #e2e8f0;
+}
+
+.nf-chat-form {
+  display: flex;
+  gap: 5px;
+}
+
+.nf-chat-input {
+  flex: 1;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: #fff;
+  font-family: var(--font-th);
+  font-size: 12px;
+  outline: none;
+}
+
 .nf-skill-btn {
   position: relative;
-  width: 98px;
-  height: 76px;
+  width: 86px;
+  height: 74px;
   border-radius: 8px;
   background: rgba(17, 25, 44, 0.95);
   border: 1px solid rgba(148, 163, 184, 0.3);

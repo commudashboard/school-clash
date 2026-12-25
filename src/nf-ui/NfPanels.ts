@@ -1,12 +1,10 @@
-// หน้าต่าง UI ภาษาไทย:
-// 1. หน้าสร้างตัวละคร (เปิดเข้าเล่นทันที + ซูมเห็นโมเดล 3D เปลี่ยนชุด/ทรงผม/สีผิวแบบสดๆ ด้านซ้าย)
-// 2. กระเป๋าเก็บของ & สวมใส่เปลี่ยนชุด 3D จริง 6 ช่อง [I] (เสื้อ, กางเกง, รองเท้า, กระเป๋าหลัง, อาวุธ)
-// 3. หน้าทักษะ & อัปแต้มสถานะพร้อม Preview ก่อน–หลัง + เลือกดัดแปลงท่า LV 3 [K]
-// 4. แผนที่ 3 โซนต่อเนื่อง [M]
-// 5. กล่องบทสนทนา NPC (พี่บัว / ลุงเมฆ / หุ่นซ้อม)
+// หน้าต่าง UI ภาษาไทย Phase 2:
+// - สร้างตัวละคร, กระเป๋าเปลี่ยนอาวุธ 4 สาย & ชุด 3D [I], ทักษะ & สเตตัส [K], แผนที่ 4 โซน + น้ำขึ้นลง [M], และปาร์ตี้ Co-op 2–4 คน [P]!
 
 import { getDerivedStats } from '../nf/combat';
 import { FACTIONS, getItemDef } from '../nf/data/items';
+import { getWeaponKit } from '../nf/data/weapons';
+import type { NetStatus } from '../nf/netClient';
 import { getItemQty } from '../nf/progression';
 import type {
   AppearanceConfig,
@@ -17,7 +15,7 @@ import type {
   WorldState
 } from '../nf/types';
 
-export type ActivePanelKind = 'create' | 'inventory' | 'skills' | 'map' | null;
+export type ActivePanelKind = 'create' | 'inventory' | 'skills' | 'map' | 'coop' | null;
 
 export interface PanelCallbacks {
   onStartNewGame: () => void;
@@ -28,6 +26,11 @@ export interface PanelCallbacks {
   onRotateHero: () => void;
   onAllocateStat: (stat: keyof PlayerStats) => void;
   onChooseSweepMod: (mod: Exclude<SkillModId, 'none'>) => void;
+  onCreateCoopRoom: () => void;
+  onJoinCoopRoom: (code: string) => void;
+  onLeaveCoopRoom: () => void;
+  onToggleShareTrace: () => void;
+  onToggleAllyVfx: () => void;
   onDialogueAction: (kind: NonNullable<DialoguePrompt['actionKind']>) => void;
   onClosePanel: () => void;
   onCloseDialogue: () => void;
@@ -42,6 +45,15 @@ const HAIR_OPTIONS: ReadonlyArray<{ id: ModelPartSource; label: string }> = [
 
 const HAIR_COLORS = ['#1c1826', '#3b2416', '#5a2a27', '#1e3a5f', '#78350f', '#cbd5e1'];
 const SKIN_TONES = ['#f7d7be', '#efc19c', '#dfa579', '#b87d56', '#8d5a3b'];
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function formatStatsBadge(itemId: string): string {
   const def = getItemDef(itemId);
@@ -58,11 +70,17 @@ function formatStatsBadge(itemId: string): string {
 export class NfPanels {
   public activePanel: ActivePanelKind = 'create';
   public activeDialogue: DialoguePrompt | null = null;
+  private netStatus: NetStatus = { connected: false, roomCode: null, playerId: null, error: null };
 
   constructor(
     private readonly root: HTMLElement,
     private readonly cb: PanelCallbacks
   ) {}
+
+  public setNetStatus(status: NetStatus, state: WorldState): void {
+    this.netStatus = status;
+    if (this.activePanel === 'coop') this.render(state, false);
+  }
 
   public openPanel(kind: ActivePanelKind, state: WorldState, hasSave: boolean): void {
     this.activePanel = kind;
@@ -93,6 +111,8 @@ export class NfPanels {
       this.renderSkills(state);
     } else if (this.activePanel === 'map') {
       this.renderMap(state);
+    } else if (this.activePanel === 'coop') {
+      this.renderCoop(state);
     }
 
     if (this.activeDialogue) {
@@ -107,8 +127,8 @@ export class NfPanels {
     panel.innerHTML = `
       <div class="nf-panel-head">
         <div>
-          <h2 class="nf-panel-title">📻 คืนคลื่นซ้อน · 22.17 น.</h2>
-          <div style="font-size:12px;color:#94a3b8;">วิทยาลัยกลางคืน เมืองท่าศิลาเวหา — สร้างตัวละครนักศึกษาฝึกงาน</div>
+          <h2 class="nf-panel-title">📻 คืนคลื่นซ้อน · 22.17 น. (Phase 2)</h2>
+          <div style="font-size:12px;color:#94a3b8;">4 โซนต่อเนื่อง · 4 สายอาวุธ · เปลี่ยนชุด 3D จริง · ปาร์ตี้ Co-op 2–4 คน</div>
         </div>
         <button class="nf-mini-btn" data-act="rotate">🔄 หมุนตัว 3D</button>
       </div>
@@ -121,28 +141,24 @@ export class NfPanels {
       </div>
 
       <div>
-        <div class="nf-section-lbl">กลุ่มอาสา (เลือกชุดเริ่มต้น ไม่มีโบนัสพลังถาวร)</div>
+        <div class="nf-section-lbl">กลุ่มอาสา (เลือกชุดและตราเริ่มต้น ไม่มีโบนัสพลังถาวร)</div>
         <div class="nf-chip-row" data-el="faction-row"></div>
       </div>
 
       <div>
-        <div class="nf-section-lbl">ทรงผม</div>
-        <div class="nf-chip-row" data-el="hair-row"></div>
+        <div class="nf-section-lbl">อาวุธฝึกเริ่มต้น (สลับได้ทุกสายในกระเป๋า [I] ตลอดเวลา)</div>
+        <div class="nf-chip-row" data-el="weapon-row"></div>
       </div>
 
       <div>
-        <div class="nf-section-lbl">สีผม & สีผิว</div>
+        <div class="nf-section-lbl">ทรงผม · สีผม · สีผิว</div>
+        <div class="nf-chip-row" data-el="hair-row" style="margin-bottom:6px;"></div>
         <div class="nf-chip-row" data-el="hair-colors" style="margin-bottom:6px;"></div>
         <div class="nf-chip-row" data-el="skin-tones"></div>
       </div>
 
       <div>
-        <div class="nf-section-lbl">เสื้อ / กางเกง / รองเท้าเริ่มต้น (เปลี่ยนชุด 3D ทันที!)</div>
-        <div class="nf-chip-row" data-el="starter-gear"></div>
-      </div>
-
-      <div>
-        <div class="nf-section-lbl">รูปร่าง (ความสูง: ${Math.round(p.appearance.bodyScale * 100)}%)</div>
+        <div class="nf-section-lbl" data-el="scale-lbl">รูปร่าง (ความสูง: ${Math.round(p.appearance.bodyScale * 100)}%)</div>
         <input type="range" min="94" max="108" value="${Math.round(p.appearance.bodyScale * 100)}" data-el="scale-slider" style="width:100%;" />
       </div>
 
@@ -153,9 +169,7 @@ export class NfPanels {
 
     const nameInput = panel.querySelector<HTMLInputElement>('[data-el="name-input"]')!;
     nameInput.value = p.name;
-    nameInput.addEventListener('input', () => {
-      this.cb.onUpdateAppearance(nameInput.value, {});
-    });
+    nameInput.addEventListener('input', () => this.cb.onUpdateAppearance(nameInput.value, {}));
 
     panel.querySelector('[data-act="rotate"]')?.addEventListener('click', () => this.cb.onRotateHero());
     panel.querySelector('[data-act="load-save"]')?.addEventListener('click', () => this.cb.onLoadSavedGame());
@@ -164,13 +178,11 @@ export class NfPanels {
       this.cb.onStartNewGame();
     });
 
-    // กลุ่มอาสา 3 กลุ่ม
     const fRow = panel.querySelector('[data-el="faction-row"]')!;
     for (const f of FACTIONS) {
       const btn = document.createElement('button');
       btn.className = `nf-chip ${p.appearance.faction === f.id ? 'selected' : ''}`;
       btn.textContent = `${f.nameTh} (${f.emblemTh.split(' ')[0]})`;
-      btn.title = `${f.baseTh}: ${f.descTh}`;
       btn.addEventListener('click', () => {
         this.cb.onUpdateAppearance(undefined, { faction: f.id });
         this.cb.onEquipItem(f.starterTopId);
@@ -179,7 +191,19 @@ export class NfPanels {
       fRow.appendChild(btn);
     }
 
-    // ทรงผม 3D
+    const wRow = panel.querySelector('[data-el="weapon-row"]')!;
+    for (const wid of ['weapon_baton_base', 'weapon_rail_spike', 'weapon_wheel_shield', 'weapon_tuning_fork']) {
+      const def = getItemDef(wid)!;
+      const btn = document.createElement('button');
+      btn.className = `nf-chip ${p.equipment.weapon === wid ? 'selected' : ''}`;
+      btn.textContent = def.nameTh;
+      btn.addEventListener('click', () => {
+        this.cb.onEquipItem(wid);
+        this.render(state, hasSave);
+      });
+      wRow.appendChild(btn);
+    }
+
     const hRow = panel.querySelector('[data-el="hair-row"]')!;
     for (const h of HAIR_OPTIONS) {
       const btn = document.createElement('button');
@@ -192,7 +216,6 @@ export class NfPanels {
       hRow.appendChild(btn);
     }
 
-    // สีผม
     const hcRow = panel.querySelector('[data-el="hair-colors"]')!;
     for (const hex of HAIR_COLORS) {
       const sw = document.createElement('button');
@@ -205,7 +228,6 @@ export class NfPanels {
       hcRow.appendChild(sw);
     }
 
-    // สีผิว
     const skRow = panel.querySelector('[data-el="skin-tones"]')!;
     for (const hex of SKIN_TONES) {
       const sw = document.createElement('button');
@@ -218,32 +240,10 @@ export class NfPanels {
       skRow.appendChild(sw);
     }
 
-    // สลับเสื้อ/กางเกงตั้งต้นดู 3D สดๆ
-    const gRow = panel.querySelector('[data-el="starter-gear"]')!;
-    const starterChoices = [
-      'top_workshop_shirt',
-      'top_indigo_vest',
-      'top_taillight_jacket',
-      'bottom_campus_jeans',
-      'bottom_slack_navy'
-    ];
-    for (const id of starterChoices) {
-      const def = getItemDef(id);
-      if (!def) continue;
-      const eq = p.equipment;
-      const isEq = eq.top === id || eq.bottom === id;
-      const btn = document.createElement('button');
-      btn.className = `nf-chip ${isEq ? 'selected' : ''}`;
-      btn.textContent = def.nameTh;
-      btn.addEventListener('click', () => {
-        this.cb.onEquipItem(id);
-        this.render(state, hasSave);
-      });
-      gRow.appendChild(btn);
-    }
-
     const slider = panel.querySelector<HTMLInputElement>('[data-el="scale-slider"]')!;
+    const scaleLbl = panel.querySelector<HTMLElement>('[data-el="scale-lbl"]')!;
     slider.addEventListener('input', () => {
+      scaleLbl.textContent = `รูปร่าง (ความสูง: ${slider.value}%)`;
       this.cb.onUpdateAppearance(undefined, { bodyScale: Number(slider.value) / 100 });
     });
   }
@@ -258,7 +258,7 @@ export class NfPanels {
     panel.className = 'nf-side-panel';
     panel.innerHTML = `
       <div class="nf-panel-head">
-        <h2 class="nf-panel-title">🎒 กระเป๋า & อุปกรณ์สวมใส่ 3D [I]</h2>
+        <h2 class="nf-panel-title">🎒 กระเป๋า · อาวุธ 4 สาย & ชุด 3D [I]</h2>
         <div style="display:flex;gap:6px;">
           <button class="nf-mini-btn" data-act="rotate">🔄 หมุนดูชุด 3D</button>
           <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
@@ -273,7 +273,7 @@ export class NfPanels {
       </div>
 
       <div>
-        <div class="nf-section-lbl">อุปกรณ์ที่สวมใส่อยู่ (เปลี่ยนแล้วรูปร่าง 3D เปลี่ยนทันที)</div>
+        <div class="nf-section-lbl">อุปกรณ์ที่สวมใส่อยู่ (เปลี่ยนแล้วรูปร่างและท่า 3D เปลี่ยนทันที)</div>
         <div class="nf-equip-grid">
           <div class="nf-slot-card"><div class="nf-slot-lbl">⚔️ อาวุธ</div><div class="nf-slot-val">${getItemDef(eq.weapon)?.nameTh ?? '-'}</div></div>
           <div class="nf-slot-card"><div class="nf-slot-lbl">👕 เสื้อ</div><div class="nf-slot-val">${getItemDef(eq.top)?.nameTh ?? '-'}</div></div>
@@ -336,7 +336,6 @@ export class NfPanels {
         });
         row.appendChild(btn);
       }
-
       bagList.appendChild(row);
     }
   }
@@ -344,6 +343,7 @@ export class NfPanels {
   private renderSkills(state: WorldState): void {
     const p = state.player;
     const d = getDerivedStats(p);
+    const kit = getWeaponKit(p.weaponKind, p.sweepMod);
 
     const panel = document.createElement('div');
     panel.className = 'nf-side-panel';
@@ -353,7 +353,7 @@ export class NfPanels {
         <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
       </div>
 
-      <div class="nf-section-lbl">แต้มสถานะคงเหลือ: <span style="color:#facc15;font-size:16px;">${p.statPoints}</span> (คืนแต้มฟรีได้ที่หุ่นซ้อมในลานวิทยุ)</div>
+      <div class="nf-section-lbl">แต้มสถานะคงเหลือ: <span style="color:#facc15;font-size:16px;">${p.statPoints}</span> (คืนแต้มฟรีที่หุ่นซ้อม)</div>
       <div class="nf-bag-list">
         <div class="nf-bag-row">
           <div>
@@ -365,25 +365,25 @@ export class NfPanels {
         <div class="nf-bag-row">
           <div>
             <div class="nf-bag-name">🏃 ความคล่องตัว (${p.stats.agility})</div>
-            <div class="nf-bag-desc">ความเร็ว: ${d.moveSpeed.toFixed(1)} → <b style="color:#4ade80">${(d.moveSpeed + 0.2).toFixed(1)} m/s</b> · ฟื้นกำลัง ${d.staminaRegen.toFixed(1)} → <b style="color:#4ade80">${(d.staminaRegen + 0.8).toFixed(1)}/วิ</b></div>
+            <div class="nf-bag-desc">ความเร็ว: ${d.moveSpeed.toFixed(1)} → <b style="color:#4ade80">${(d.moveSpeed + 0.2).toFixed(1)} m/s</b> · ฟื้นกำลัง +0.8/วิ</div>
           </div>
           <button class="nf-mini-btn" data-stat="agility" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 อัป</button>
         </div>
         <div class="nf-bag-row">
           <div>
             <div class="nf-bag-name">🛡️ ความทนทาน (${p.stats.endurance})</div>
-            <div class="nf-bag-desc">HP สูงสุด: ${d.maxHp} → <b style="color:#4ade80">${d.maxHp + 14}</b> · ป้องกัน ${d.defense} → <b style="color:#4ade80">${d.defense + (Math.floor((p.stats.endurance + 1) * 0.7) - Math.floor(p.stats.endurance * 0.7))}</b></div>
+            <div class="nf-bag-desc">HP สูงสุด: ${d.maxHp} → <b style="color:#4ade80">${d.maxHp + 14}</b></div>
           </div>
           <button class="nf-mini-btn" data-stat="endurance" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 อัป</button>
         </div>
       </div>
 
-      <div class="nf-section-lbl">ดัดแปลงท่า [2] กวาดปากซอย (ปลดล็อกที่เลเวล 3)</div>
+      <div class="nf-section-lbl">ดัดแปลงท่า [2] กวาดปากซอย & รอยเสียง (LV 3+)</div>
       <div class="nf-bag-list">
         <div class="nf-bag-row ${p.sweepMod === 'wide_arc' ? 'equipped' : ''}">
           <div>
-            <div class="nf-bag-name">🌀 มุมกวาดกว้างขึ้น +30° (150° → 180°)</div>
-            <div class="nf-bag-desc">กวาดศัตรูที่โอบข้างในปากซอยได้ครบวงกว่าเดิม</div>
+            <div class="nf-bag-name">🌀 มุมกวาดกว้างขึ้น +30° (180°)</div>
+            <div class="nf-bag-desc">ขยายพัดกวาดปากซอยคลุมศัตรูโอบข้าง</div>
           </div>
           <button class="nf-mini-btn" data-mod="wide_arc" ${p.level < 3 || p.sweepMod === 'wide_arc' ? 'disabled' : ''}>
             ${p.sweepMod === 'wide_arc' ? 'เลือกอยู่ ✓' : p.level < 3 ? 'ต้อง LV 3' : 'เลือก'}
@@ -391,8 +391,8 @@ export class NfPanels {
         </div>
         <div class="nf-bag-row ${p.sweepMod === 'long_trace' ? 'equipped' : ''}">
           <div>
-            <div class="nf-bag-name">📻 รอยเสียง [Q] อยู่นานขึ้น +1 วิ (3 วิ → 4 วิ)</div>
-            <div class="nf-bag-desc">มีเวลาล่อศัตรูหลายตัวหรือเงาช่างเชื่อมเข้าแนวรอยเสียงมากขึ้น</div>
+            <div class="nf-bag-name">📻 รอยเสียง [Q] อยู่นานขึ้น +1 วิ (4 วิ)</div>
+            <div class="nf-bag-desc">มีผลกับรอยเสียงของทุกอาวุธและตอนแชร์ให้เพื่อนในปาร์ตี้!</div>
           </div>
           <button class="nf-mini-btn" data-mod="long_trace" ${p.level < 3 || p.sweepMod === 'long_trace' ? 'disabled' : ''}>
             ${p.sweepMod === 'long_trace' ? 'เลือกอยู่ ✓' : p.level < 3 ? 'ต้อง LV 3' : 'เลือก'}
@@ -400,26 +400,19 @@ export class NfPanels {
         </div>
       </div>
 
-      <div class="nf-section-lbl">รายการท่ากระบองพับคู่ (ระยะที่ 1)</div>
+      <div class="nf-section-lbl">ชุดท่าของอาวุธปัจจุบัน: ${kit.nameTh} (${kit.roleTh})</div>
       <div class="nf-bag-list">
-        <div class="nf-bag-row">
-          <div>
-            <div class="nf-bag-name">[J / คลิก] คอมโบ 3 จังหวะ (12 / 14 / 24)</div>
-            <div class="nf-bag-desc">จังหวะ 3 หมุนสะโพกฟาดคู่ระยะ 2.2m พัด 120° สร้างรอยเสียง [Q]</div>
-          </div>
-        </div>
-        <div class="nf-bag-row">
-          <div>
-            <div class="nf-bag-name">[1] ตัดจังหวะ (15 กำลัง · CD 5 วิ)</div>
-            <div class="nf-bag-desc">ก้าวเข้าศอก 2.5m ดาเมจ 18 + ขัดท่าศัตรูทั่วไป (เช่น เงาคนประกาศ)</div>
-          </div>
-        </div>
-        <div class="nf-bag-row">
-          <div>
-            <div class="nf-bag-name">[2] กวาดปากซอย (25 กำลัง · CD 7 วิ)</div>
-            <div class="nf-bag-desc">ฟาดพัด ${p.sweepMod === 'wide_arc' ? '180°' : '150°'} ระยะ 3m ดาเมจ 35 ผลัก 0.8m + สร้างรอยเสียง [Q] (เล่นซ้ำ 60%)</div>
-          </div>
-        </div>
+        ${kit.skills
+          .map(
+            (sp, i) => `
+          <div class="nf-bag-row">
+            <div>
+              <div class="nf-bag-name">[${i + 1}] ${sp.nameTh} (${sp.staminaCost} กำลัง · CD ${sp.cooldown} วิ)</div>
+              <div class="nf-bag-desc">${sp.descTh ?? ''}</div>
+            </div>
+          </div>`
+          )
+          .join('')}
       </div>
     `;
 
@@ -441,64 +434,155 @@ export class NfPanels {
 
   private renderMap(state: WorldState): void {
     const p = state.player;
-    // แปลงพิกัดโลก X (-22..52) -> 20..440, Z (-15..15) -> 20..220
-    const mx = (x: number) => 20 + ((x + 22) / 74) * 420;
+    // แปลงพิกัดโลก X (-22..78 = 100m) -> 16..444, Z (-15..15) -> 20..220
+    const mx = (x: number) => 16 + ((x + 22) / 100) * 428;
     const mz = (z: number) => 20 + ((z + 15) / 30) * 200;
 
     const panel = document.createElement('div');
     panel.className = 'nf-side-panel';
     panel.innerHTML = `
       <div class="nf-panel-head">
-        <h2 class="nf-panel-title">🗺️ แผนที่เมืองท่าศิลาเวหา [M]</h2>
+        <h2 class="nf-panel-title">🗺️ แผนที่ 4 โซน เมืองท่าศิลาเวหา [M]</h2>
         <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
       </div>
 
       <svg class="nf-map-svg" viewBox="0 0 460 240">
-        <!-- 3 โซนต่อเนื่อง -->
-        <rect x="${mx(-22)}" y="20" width="${mx(4) - mx(-22)}" height="200" fill="#172336" stroke="#38bdf8" stroke-width="1.5" />
-        <rect x="${mx(4)}" y="20" width="${mx(30) - mx(4)}" height="200" fill="#1e1b24" stroke="#f59e0b" stroke-width="1.5" />
-        <rect x="${mx(30)}" y="20" width="${mx(52) - mx(30)}" height="200" fill="#123135" stroke="#4ade80" stroke-width="1.5" />
+        <rect x="${mx(-22)}" y="20" width="${mx(4) - mx(-22)}" height="200" fill="#172336" stroke="#38bdf8" stroke-width="1.4" />
+        <rect x="${mx(4)}" y="20" width="${mx(30) - mx(4)}" height="200" fill="#1e1b24" stroke="#f59e0b" stroke-width="1.4" />
+        <rect x="${mx(30)}" y="20" width="${mx(52) - mx(30)}" height="200" fill="#123135" stroke="#4ade80" stroke-width="1.4" />
+        <rect x="${mx(52)}" y="20" width="${mx(78) - mx(52)}" height="200" fill="#0d2638" stroke="#22d3ee" stroke-width="1.4" />
 
-        <!-- ป้ายชื่อโซน -->
-        <text x="${mx(-9)}" y="38" fill="#7dd3fc" font-size="11" text-anchor="middle" font-weight="700">1. ลานวิทยุ (ปลอดภัย)</text>
-        <text x="${mx(17)}" y="38" fill="#fcd34d" font-size="11" text-anchor="middle" font-weight="700">2. ตลาดใต้ราง</text>
-        <text x="${mx(41)}" y="38" fill="#86efac" font-size="11" text-anchor="middle" font-weight="700">3. สนามฟุตซอลริมคลอง</text>
+        <!-- ทางเดินน้ำขึ้น-ลง ท่าเรือ -->
+        <rect x="${mx(62)}" y="${mz(-15)}" width="${mx(70.6) - mx(62)}" height="${mz(-6.4) - mz(-15)}" fill="${state.tideHigh ? '#0c4a6e' : '#78350f'}" opacity="0.85" />
+        <rect x="${mx(62)}" y="${mz(6.4)}" width="${mx(70.6) - mx(62)}" height="${mz(15) - mz(6.4)}" fill="${state.tideHigh ? '#0c4a6e' : '#78350f'}" opacity="0.85" />
+        <rect x="${mx(62)}" y="${mz(-2.6)}" width="${mx(70.6) - mx(62)}" height="${mz(2.6) - mz(-2.6)}" fill="#475569" />
 
-        <!-- จุดสังเกตหลัก -->
-        <circle cx="${mx(-14.4)}" cy="${mz(-9.9)}" r="5" fill="#ef4444" />
-        <text x="${mx(-14.4)}" y="${mz(-9.9) + 14}" fill="#fca5a5" font-size="9" text-anchor="middle">เสาอากาศแดง</text>
+        <text x="${mx(-9)}" y="36" fill="#7dd3fc" font-size="10" text-anchor="middle" font-weight="700">1. ลานวิทยุ</text>
+        <text x="${mx(17)}" y="36" fill="#fcd34d" font-size="10" text-anchor="middle" font-weight="700">2. ตลาดใต้ราง</text>
+        <text x="${mx(41)}" y="36" fill="#86efac" font-size="10" text-anchor="middle" font-weight="700">3. ฟุตซอล</text>
+        <text x="${mx(65)}" y="36" fill="#67e8f9" font-size="10" text-anchor="middle" font-weight="700">4. ท่าเรือ</text>
 
-        <circle cx="${mx(-5.4)}" cy="${mz(2.2)}" r="4.5" fill="#38bdf8" />
-        <text x="${mx(-5.4)}" y="${mz(2.2) + 13}" fill="#e0f2fe" font-size="9" text-anchor="middle">พี่บัว</text>
+        <circle cx="${mx(-14.4)}" cy="${mz(-9.9)}" r="4.5" fill="#ef4444" />
+        <circle cx="${mx(-5.4)}" cy="${mz(2.2)}" r="4" fill="#38bdf8" />
+        <circle cx="${mx(-14.2)}" cy="${mz(-1.0)}" r="4" fill="#f97316" />
+        <circle cx="${mx(20.0)}" cy="${mz(-11.6)}" r="4" fill="${state.flags.breakerFlipped ? '#4ade80' : '#ef4444'}" />
+        <circle cx="${mx(44.5)}" cy="${mz(0)}" r="5" fill="${state.flags.bossDefeated ? '#64748b' : '#f43f5e'}" />
+        <circle cx="${mx(58.6)}" cy="${mz(-7.2)}" r="4" fill="#4ade80" />
+        <text x="${mx(58.6)}" y="${mz(-7.2) + 12}" fill="#86efac" font-size="8" text-anchor="middle">ฝน</text>
+        <circle cx="${mx(74.5)}" cy="${mz(0.5)}" r="5" fill="${state.flags.pierBossDefeated ? '#64748b' : '#f59e0b'}" />
+        <text x="${mx(74.5)}" y="${mz(0.5) + 13}" fill="#fde68a" font-size="8" text-anchor="middle">คนคุมเครน</text>
 
-        <circle cx="${mx(-14.2)}" cy="${mz(-1.0)}" r="4.5" fill="#f97316" />
-        <text x="${mx(-14.2)}" y="${mz(-1.0) + 13}" fill="#fed7aa" font-size="9" text-anchor="middle">ลุงเมฆ</text>
-
-        <circle cx="${mx(-1.2)}" cy="${mz(-5.5)}" r="4" fill="#facc15" />
-        <text x="${mx(-1.2)}" y="${mz(-5.5) + 13}" fill="#fef08a" font-size="9" text-anchor="middle">หุ่นซ้อม</text>
-
-        <rect x="${mx(3.4)}" y="${mz(-9.8)}" width="7" height="${mz(-6.2) - mz(-9.8)}" fill="${state.flags.breakerFlipped ? '#4ade80' : '#ef4444'}" />
-        <text x="${mx(4)}" y="${mz(-10.5)}" fill="${state.flags.breakerFlipped ? '#86efac' : '#fca5a5'}" font-size="8" text-anchor="middle">${state.flags.breakerFlipped ? 'ทางลัดเปิด' : 'ทางลัดล็อก'}</text>
-
-        <circle cx="${mx(20.0)}" cy="${mz(-11.6)}" r="4.5" fill="${state.flags.breakerFlipped ? '#4ade80' : '#ef4444'}" />
-        <text x="${mx(20.0)}" y="${mz(-11.6) + 13}" fill="#f8fafc" font-size="9" text-anchor="middle">เบรกเกอร์</text>
-
-        <circle cx="${mx(44.5)}" cy="${mz(0)}" r="6" fill="${state.flags.bossDefeated ? '#64748b' : '#f43f5e'}" />
-        <text x="${mx(44.5)}" y="${mz(0) + 15}" fill="#fda4af" font-size="9" text-anchor="middle">บอสนายสถานี</text>
-
-        <!-- ตำแหน่งผู้เล่น -->
-        <circle cx="${mx(p.x)}" cy="${mz(p.z)}" r="5.5" fill="#facc15" stroke="#fff" stroke-width="2" />
+        <!-- ตำแหน่งเพื่อนปาร์ตี้ + ตัวเรา -->
+        ${state.players
+          .map((pl) => {
+            const isMe = pl.id === p.id;
+            return `<circle cx="${mx(pl.x)}" cy="${mz(pl.z)}" r="${isMe ? 5.2 : 4.2}" fill="${isMe ? '#facc15' : '#38bdf8'}" stroke="#fff" stroke-width="1.8" />`;
+          })
+          .join('')}
       </svg>
 
       <div style="font-size:13px;color:#cbd5e1;line-height:1.6;">
-        <div>🟡 <b>จุดสีเหลือง:</b> ตำแหน่งปัจจุบันของคุณ (${p.x.toFixed(1)}m, ${p.z.toFixed(1)}m)</div>
-        <div>🔴 <b>เสาอากาศแดง:</b> จุดสังเกตเขตปลอดภัย มองเห็นได้จากทุกโซน</div>
-        <div>⚡ <b>ทางลัดตลาด:</b> ${state.flags.breakerFlipped ? '<span style="color:#4ade80">เปิดใช้งานแล้ว</span>' : 'สับเบรกเกอร์ทางเหนือของตลาดใต้รางเพื่อเปิดประตู'}</div>
+        <div>🌊 <b>ระดับน้ำท่าเรือ:</b> ${state.tideHigh ? '<span style="color:#fb7185">น้ำขึ้น (ทางไม้ต่ำจมน้ำ — ใช้สะพานกลาง)</span>' : '<span style="color:#4ade80">น้ำลง (เดินอ้อมทางไม้ต่ำเหนือ–ใต้ได้)</span>'}</div>
+        <div>🟡 <b>จุดสีเหลือง:</b> ตัวคุณ (${p.x.toFixed(1)}m, ${p.z.toFixed(1)}m) · 🔵 <b>จุดสีฟ้า:</b> เพื่อนในปาร์ตี้</div>
       </div>
     `;
 
     this.root.appendChild(panel);
     panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
+  }
+
+  private renderCoop(state: WorldState): void {
+    const p = state.player;
+    const net = this.netStatus;
+
+    const panel = document.createElement('div');
+    panel.className = 'nf-side-panel';
+    panel.innerHTML = `
+      <div class="nf-panel-head">
+        <h2 class="nf-panel-title">👥 ปาร์ตี้ออนไลน์ Co-op (2–4 คน) [P]</h2>
+        <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
+      </div>
+
+      ${net.error ? `<div style="background:rgba(225,29,72,0.18);border:1px solid #f43f5e;border-radius:8px;padding:8px 10px;font-size:12px;color:#fecdd3;">⚠️ ${escapeHtml(net.error)}</div>` : ''}
+
+      ${
+        net.connected
+          ? `
+        <div class="nf-slot-card" style="border-color:#4ade80;">
+          <div class="nf-slot-lbl">🟢 เชื่อมต่อ Authoritative Server แล้ว</div>
+          <div class="nf-slot-val" style="font-size:18px;color:#facc15;">รหัสห้อง: ${escapeHtml(net.roomCode ?? '')} (${state.players.length}/4 คน)</div>
+          <div style="font-size:12px;color:#94a3b8;margin-top:4px;">เปิดแท็บเบราว์เซอร์อีกหน้าแล้วกรอกรหัส <b>${escapeHtml(net.roomCode ?? '')}</b> เพื่อทดสอบเล่น Co-op ด้วยกันได้เลย!</div>
+        </div>
+        <button class="nf-secondary-btn" data-act="leave-room">ออกจากห้อง (กลับโหมดเล่นเดี่ยว)</button>
+      `
+          : `
+        <div style="font-size:13px;color:#cbd5e1;line-height:1.5;">
+          เซิร์ฟเวอร์ Authoritative ตรวจตำแหน่ง ระยะโจมตี คูลดาวน์ การใช้รอยเสียง [Q] ร่วมกัน และแบ่งรางวัลให้สายรักษา/ป้องกัน (รันที่ <code>ws://127.0.0.1:8787</code>)
+        </div>
+        <button class="nf-primary-btn" data-act="create-room">✨ สร้างห้อง Co-op ใหม่ (2–4 คน)</button>
+        <div style="display:flex;gap:8px;">
+          <input class="nf-input" data-el="room-code-input" maxlength="6" placeholder="กรอกรหัสห้อง 4 หลัก เช่น 4821" />
+          <button class="nf-mini-btn" data-act="join-room" style="padding:0 16px;">เข้าร่วม</button>
+        </div>
+      `
+      }
+
+      <div>
+        <div class="nf-section-lbl">การตั้งค่าการเล่นเป็นทีม</div>
+        <div class="nf-bag-list">
+          <div class="nf-bag-row">
+            <div>
+              <div class="nf-bag-name">📻 แชร์รอยเสียง [Q] ให้เพื่อนกดใช้ร่วมได้</div>
+              <div class="nf-bag-desc">เพื่อนกด Q ระเบิดรอยเสียงของคุณได้ (เกิดผลครั้งเดียวเมื่อกดพร้อมกัน)</div>
+            </div>
+            <button class="nf-mini-btn" data-act="toggle-share">${p.shareTraceWithParty ? 'เปิดอยู่ ✓' : 'ปิด'}</button>
+          </div>
+          <div class="nf-bag-row">
+            <div>
+              <div class="nf-bag-name">✨ ลดเอฟเฟกต์ท่าโจมตีของเพื่อน</div>
+              <div class="nf-bag-desc">ลดแสงสกิลเพื่อนลง 75% โดยยังคงคำเตือนอันตรายศัตรูชัด 100%</div>
+            </div>
+            <button class="nf-mini-btn" data-act="toggle-ally-vfx">${state.allyVfxReduced ? 'ลดอยู่ ✓' : 'ปกติ'}</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="nf-section-lbl">สมาชิกในห้องและส่วนร่วมทีม (แบ่งรางวัลให้สายฮีล/ป้องกัน!)</div>
+        <div class="nf-bag-list">
+          ${state.players
+            .map((pl) => {
+              const kit = getWeaponKit(pl.weaponKind, pl.sweepMod);
+              return `
+                <div class="nf-bag-row ${pl.id === p.id ? 'equipped' : ''}">
+                  <div>
+                    <div class="nf-bag-name">${escapeHtml(pl.name)} (LV ${pl.level}) · ${escapeHtml(kit.nameTh)}</div>
+                    <div class="nf-bag-desc">⚔️ ดาเมจ ${pl.contribution.damage} · 💚 ฮีล/โล่ ${pl.contribution.healing} · 🛡️ ป้องกัน ${pl.contribution.blocked}</div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+
+    this.root.appendChild(panel);
+    panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
+    panel.querySelector('[data-act="create-room"]')?.addEventListener('click', () => this.cb.onCreateCoopRoom());
+    panel.querySelector('[data-act="leave-room"]')?.addEventListener('click', () => this.cb.onLeaveCoopRoom());
+    panel.querySelector('[data-act="join-room"]')?.addEventListener('click', () => {
+      const code = panel.querySelector<HTMLInputElement>('[data-el="room-code-input"]')?.value.trim() || '';
+      if (code) this.cb.onJoinCoopRoom(code);
+    });
+    panel.querySelector('[data-act="toggle-share"]')?.addEventListener('click', () => {
+      this.cb.onToggleShareTrace();
+      this.render(state, false);
+    });
+    panel.querySelector('[data-act="toggle-ally-vfx"]')?.addEventListener('click', () => {
+      this.cb.onToggleAllyVfx();
+      this.render(state, false);
+    });
   }
 
   private renderDialogue(dlg: DialoguePrompt): void {

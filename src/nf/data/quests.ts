@@ -56,9 +56,9 @@ export const QUEST_STAGES: Record<QuestStage, QuestStageInfo> = {
   },
   completed: {
     stage: 'completed',
-    objectiveTh: 'จบภารกิจระยะที่ 1 แล้ว! เดินสำรวจ ลองชุด [I] หรือฝึกต่อได้อิสระ (พร้อมขยายสู่ชานชาลาร้างในระยะที่ 2)',
-    targetX: -5.4,
-    targetZ: 2.2,
+    objectiveTh: 'มุ่งหน้าไป “ท่าเรือศิลาเวหา” ทางตะวันออกพบ “ฝน” [F] ท้าดวลเงาคนคุมเครน หรือชวนเพื่อน Co-op [P]!',
+    targetX: 58.6,
+    targetZ: -7.2,
     expReward: 0
   }
 };
