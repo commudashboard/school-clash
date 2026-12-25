@@ -1,9 +1,10 @@
-// โมดูลตัวละคร 3D Phase 2 ของ "คืนคลื่นซ้อน":
-// 1. สลับชิ้นส่วนชุด 3D จริงแบบเรียลไทม์ + แสดงอาวุธ 3D ครบ 4 สาย (กระบองพับคู่ / เครื่องยิงหมุดแม่เหล็ก / โล่ล้อเหล็ก / ส้อมเสียงยาว)
-// 2. ขับแอนิเมชันสมจริงครบ 14 ท่าโจมตี + Footstep-Sync + ออร่าป้องกัน/ป้อมเคลื่อนที่/โล่คลื่น + ป้ายชื่อเพื่อน Co-op
-// 3. ศัตรู Phase 1 + ศัตรูท่าเรือ Phase 2 (เงากะลาสีท่าเรือ + มินิบอสเงาคนคุมเครนท่าเรือ)
+// โมดูลตัวละคร 3D โฉมใหม่ของ "คืนคลื่นซ้อน" (Smooth High-Poly Humanoid Models — Zero Boxy Characters!)
+// 1. ใช้โมเดล 3D คนจริงทรงมนมาตรฐาน Mixamo / ReadyPlayerMe แยกชิ้นส่วน ผม/หน้า/เสื้อ/กางเกง/รองเท้าจริง (เปลี่ยนชุด 3D เรียลไทม์)
+// 2. ขับแอนิเมชัน mocap จริง (Idle, Walk, Run, SwordRun, Slash, CrouchSlash, Kick, JumpHit, Roll) + อาวุธ 3D 4 สายขนาดสมจริงเป็นเมตร
+// 3. NPC (พี่บัว / ลุงเมฆ / ฝน) และศัตรู/บอสทั้งหมดใช้โมเดลคนจริง/ชุดยุทธวิธีทรงมน ไม่มีโมเดลกล่องเหลือเลย!
 
 import * as THREE from 'three';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getItemDef, getWeaponKindFromItem } from '../nf/data/items';
@@ -20,6 +21,7 @@ import type {
 export type NfAnimKey =
   | 'idle_combat'
   | 'idle'
+  | 'idle_f'
   | 'walk'
   | 'run'
   | 'slash'
@@ -32,76 +34,57 @@ export type NfAnimKey =
   | 'cast';
 
 export interface NfModelBundle {
-  templates: Record<ModelPartSource, THREE.Group>;
-  clips: Record<NfAnimKey, THREE.AnimationClip>;
-  srcStandY: number;
-  remappedCache: Map<number, Record<NfAnimKey, THREE.AnimationClip>>;
+  heroMale: THREE.Group;
+  heroFemale: THREE.Group;
+  heroStreet: THREE.Group;
+  npcMale: THREE.Group;
+  npcFemale: THREE.Group;
+  enemyTactical: THREE.Group;
+  tacticalNativeClips: {
+    idle: THREE.AnimationClip;
+    walk: THREE.AnimationClip;
+    run: THREE.AnimationClip;
+  };
+  rawClips: Record<NfAnimKey, THREE.AnimationClip>;
+  remappedCache: Map<string, Record<NfAnimKey, THREE.AnimationClip>>;
 }
 
-const RAW_ANIM_MAP: Record<NfAnimKey, string[]> = {
-  idle_combat: ['Idle_Sword', 'Idle_Neutral'],
-  idle: ['Idle_Neutral', 'Idle_Sword'],
-  walk: ['Walk', 'Run'],
-  run: ['Run', 'Walk'],
-  slash: ['Sword_Slash'],
-  punch_l: ['Punch_Left'],
-  punch_r: ['Punch_Right'],
-  kick_r: ['Kick_Right'],
-  roll: ['Roll'],
-  hit: ['HitRecieve', 'HitRecieve_2'],
-  death: ['Death'],
-  cast: ['Interact', 'Wave', 'Punch_Right']
-};
-
-const CORE_BONES = new Set([
+const MIXAMO_CORE_BONES = new Set([
   'Hips',
-  'Abdomen',
-  'Torso',
-  'Chest',
+  'Spine',
+  'Spine1',
+  'Spine2',
   'Neck',
   'Head',
-  'ShoulderL',
-  'UpperArmL',
-  'LowerArmL',
-  'HandL',
-  'ShoulderR',
-  'UpperArmR',
-  'LowerArmR',
-  'HandR',
-  'UpperLegL',
-  'LowerLegL',
-  'UpperLegR',
-  'LowerLegR'
+  'LeftShoulder',
+  'LeftArm',
+  'LeftForeArm',
+  'LeftHand',
+  'RightShoulder',
+  'RightArm',
+  'RightForeArm',
+  'RightHand',
+  'LeftUpLeg',
+  'LeftLeg',
+  'LeftFoot',
+  'LeftToeBase',
+  'RightUpLeg',
+  'RightLeg',
+  'RightFoot',
+  'RightToeBase'
 ]);
 
-const PART_PREFIX: Record<ModelPartSource, string> = {
-  suit: 'Suit',
-  casual: 'Casual',
-  punk: 'Punk',
-  swat: 'Swat',
-  adventurer: 'Adventurer'
-};
-
-function findClip(clips: readonly THREE.AnimationClip[], suffixes: readonly string[]): THREE.AnimationClip {
-  for (const s of suffixes) {
-    const exact = clips.find((c) => c.name === s || c.name.endsWith(`|${s}`));
-    if (exact) return exact;
-  }
-  return clips[0];
+function normalizeBoneName(raw: string): string {
+  return raw.replace(/^mixamorig[0-9]*:?/i, '').replace(/\./g, '');
 }
 
-function extractStandingBodyY(idleClip: THREE.AnimationClip): number {
-  for (const track of idleClip.tracks) {
-    if (track.name === 'Body.position' && track.values.length >= 2) {
-      return track.values[1];
-    }
-  }
-  return 0.00629;
-}
-
-function remapClip(clip: THREE.AnimationClip, targetHipsRestY: number, srcStandY: number): THREE.AnimationClip {
+function remapClipForSkeleton(
+  clip: THREE.AnimationClip,
+  bonePrefix: string,
+  targetHipsRestY: number,
+  includeHipsPosition: boolean
+): THREE.AnimationClip {
   const newTracks: THREE.KeyframeTrack[] = [];
-  const hipsScale = srcStandY > 0.0001 ? targetHipsRestY / srcStandY : 1.45;
 
   for (const track of clip.tracks) {
     const dotIdx = track.name.lastIndexOf('.');
@@ -110,36 +93,50 @@ function remapClip(clip: THREE.AnimationClip, targetHipsRestY: number, srcStandY
     const prop = track.name.slice(dotIdx + 1);
     if (prop === 'scale') continue;
 
-    const clean = rawBone.replace(/\./g, '');
-    const bone = clean === 'Body' ? 'Hips' : clean;
-    if (!CORE_BONES.has(bone)) continue;
+    const clean = normalizeBoneName(rawBone);
+    if (!MIXAMO_CORE_BONES.has(clean)) continue;
+    const targetBone = `${bonePrefix}${clean}`;
 
     if (prop === 'quaternion') {
       const cloned = track.clone();
-      cloned.name = `${bone}.quaternion`;
+      cloned.name = `${targetBone}.quaternion`;
       newTracks.push(cloned);
-    } else if (prop === 'position' && clean === 'Body') {
+    } else if (prop === 'position' && clean === 'Hips' && includeHipsPosition) {
       const srcVals = track.values;
+      if (srcVals.length < 3) continue;
+      const srcStartY = srcVals[1];
+      // ปรับหน่วยอัตโนมัติระหว่าง FBX (เซนติเมตร ~100) กับ ReadyPlayerMe GLB (เมตร ~1.0)
+      let unitScale = 1.0;
+      if (Math.abs(srcStartY) > 10 && targetHipsRestY < 10) unitScale = 0.01;
+      else if (Math.abs(srcStartY) < 10 && targetHipsRestY > 10) unitScale = 100.0;
+
       const outVals = new Float32Array(srcVals.length);
       for (let i = 0; i < srcVals.length; i += 3) {
         outVals[i] = 0;
-        outVals[i + 1] = Math.max(0.0008, targetHipsRestY + (srcVals[i + 1] - srcStandY) * hipsScale);
+        outVals[i + 1] = Math.max(0.2, targetHipsRestY + (srcVals[i + 1] - srcStartY) * unitScale);
         outVals[i + 2] = 0;
       }
-      newTracks.push(new THREE.VectorKeyframeTrack('Hips.position', Array.from(track.times), Array.from(outVals)));
+      newTracks.push(
+        new THREE.VectorKeyframeTrack(`${targetBone}.position`, Array.from(track.times), Array.from(outVals))
+      );
     }
   }
 
   return new THREE.AnimationClip(clip.name, clip.duration, newTracks);
 }
 
-function getRemappedClips(bundle: NfModelBundle, hipsRestY: number): Record<NfAnimKey, THREE.AnimationClip> {
-  const key = Math.round(hipsRestY * 100000);
+function getRemappedClips(
+  bundle: NfModelBundle,
+  bonePrefix: string,
+  hipsRestY: number,
+  includeHipsPosition = true
+): Record<NfAnimKey, THREE.AnimationClip> {
+  const key = `${bonePrefix}|${Math.round(hipsRestY * 1000)}|${includeHipsPosition ? 1 : 0}`;
   let cached = bundle.remappedCache.get(key);
   if (!cached) {
     cached = {} as Record<NfAnimKey, THREE.AnimationClip>;
-    (Object.keys(bundle.clips) as NfAnimKey[]).forEach((k) => {
-      cached![k] = remapClip(bundle.clips[k], hipsRestY, bundle.srcStandY);
+    (Object.keys(bundle.rawClips) as NfAnimKey[]).forEach((k) => {
+      cached![k] = remapClipForSkeleton(bundle.rawClips[k], bonePrefix, hipsRestY, includeHipsPosition);
     });
     bundle.remappedCache.set(key, cached);
   }
@@ -150,235 +147,417 @@ export function worldAngleToYaw(angleRad: number): number {
   return Math.atan2(Math.cos(angleRad), Math.sin(angleRad));
 }
 
-function makeWeaponHolder(isLeft: boolean): THREE.Group {
-  const holder = new THREE.Group();
-  holder.position.set(isLeft ? -0.00031 : 0.00031, 0.00072, -0.0002);
-  holder.quaternion.set(0.024, 0, isLeft ? -0.685 : 0.685, 0.728).normalize();
-  return holder;
-}
-
 function markOwnMesh(mesh: THREE.Mesh): THREE.Mesh {
   mesh.userData.ownGeo = true;
   mesh.castShadow = true;
   return mesh;
 }
 
-// 1. กระบองพับคู่ (ติดทั้ง HandR และ HandL)
-function createFoldingBatonMesh(tier: number, glowHex: number, isLeft: boolean): THREE.Group {
-  const holder = makeWeaponHolder(isLeft);
-  if (isLeft) holder.rotateZ(0.28);
+function disposeGroupDeep(g: THREE.Group | null): void {
+  if (!g) return;
+  g.parent?.remove(g);
+  g.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      if (o.userData.ownGeo) o.geometry.dispose();
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      ms.forEach((m) => m.dispose());
+    }
+  });
+}
 
-  const handle = markOwnMesh(new THREE.Mesh(
-    new THREE.CylinderGeometry(0.00022, 0.00024, 0.0022, 8),
-    new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.85, metalness: 0.2 })
-  ));
-  handle.position.y = 0.0004;
+function findMixamoBone(root: THREE.Object3D, baseName: string): THREE.Object3D | null {
+  return (
+    root.getObjectByName(baseName) ??
+    root.getObjectByName(`mixamorig${baseName}`) ??
+    root.getObjectByName(`mixamorig:${baseName}`) ??
+    null
+  );
+}
+
+// ===== อาวุธ 3D ขนาดสมจริงในหน่วยเมตร (ติดกระดูก RightHand / LeftHand ของคนจริง) =====
+function makeHandWeaponHolder(isLeft: boolean): THREE.Group {
+  const holder = new THREE.Group();
+  holder.position.set(isLeft ? -0.025 : 0.025, 0.085, 0.02);
+  // หมุนให้แกนอาวุธ (+Y) พุ่งไปด้านหน้าเฉียงออกนอกลำตัวทั้งมือซ้ายและมือขวา ไม่พาดทับหน้าท้องหรือขา!
+  if (isLeft) {
+    holder.rotation.set(0.35, 0.55, -Math.PI * 0.34);
+  } else {
+    holder.rotation.set(-0.15, 0, -Math.PI * 0.44);
+  }
+  return holder;
+}
+
+// 1. กระบองพับคู่ (ความยาว ~0.68m เรืองแสงตามระดับ +1/+2)
+function createFoldingBatonMesh(tier: number, glowHex: number, isLeft: boolean): THREE.Group {
+  const holder = makeHandWeaponHolder(isLeft);
+  if (isLeft) holder.rotateZ(0.22);
+
+  const handle = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.CylinderGeometry(0.02, 0.022, 0.2, 10),
+      new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.85, metalness: 0.2 })
+    )
+  );
+  handle.position.y = 0.04;
   holder.add(handle);
 
-  const shaft = markOwnMesh(new THREE.Mesh(
-    new THREE.CylinderGeometry(0.00018, 0.00021, 0.0046, 8),
-    new THREE.MeshStandardMaterial({
-      color: tier >= 2 ? 0xe2e8f0 : tier >= 1 ? 0x94a3b8 : 0x64748b,
-      metalness: 0.82,
-      roughness: 0.25,
-      emissive: new THREE.Color(glowHex),
-      emissiveIntensity: tier >= 2 ? 0.55 : tier >= 1 ? 0.3 : 0.08
-    })
-  ));
-  shaft.position.y = 0.0036;
+  const guardRing = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.TorusGeometry(0.032, 0.008, 8, 14),
+      new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.8, roughness: 0.3 })
+    )
+  );
+  guardRing.rotation.x = Math.PI * 0.5;
+  guardRing.position.y = 0.14;
+  holder.add(guardRing);
+
+  const shaft = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.CylinderGeometry(0.017, 0.02, 0.42, 10),
+      new THREE.MeshStandardMaterial({
+        color: tier >= 2 ? 0xe2e8f0 : tier >= 1 ? 0x94a3b8 : 0x64748b,
+        metalness: 0.85,
+        roughness: 0.22,
+        emissive: new THREE.Color(glowHex),
+        emissiveIntensity: tier >= 2 ? 0.6 : tier >= 1 ? 0.35 : 0.12
+      })
+    )
+  );
+  shaft.position.y = 0.35;
   holder.add(shaft);
 
-  const tip = markOwnMesh(new THREE.Mesh(
-    new THREE.CylinderGeometry(0.00024, 0.0002, 0.0014, 8),
-    new THREE.MeshStandardMaterial({
-      color: glowHex,
-      emissive: new THREE.Color(glowHex),
-      emissiveIntensity: tier >= 2 ? 1.3 : tier >= 1 ? 0.9 : 0.45,
-      roughness: 0.2,
-      metalness: 0.5
-    })
-  ));
-  tip.position.y = 0.0061;
+  const tip = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.018, 0.13, 10),
+      new THREE.MeshStandardMaterial({
+        color: glowHex,
+        emissive: new THREE.Color(glowHex),
+        emissiveIntensity: tier >= 2 ? 1.4 : tier >= 1 ? 0.95 : 0.55,
+        roughness: 0.2,
+        metalness: 0.5
+      })
+    )
+  );
+  tip.position.y = 0.6;
   holder.add(tip);
 
   if (tier >= 1) {
-    const aura = markOwnMesh(new THREE.Mesh(
-      new THREE.CylinderGeometry(0.00038, 0.00028, 0.0052, 8),
-      new THREE.MeshBasicMaterial({
-        color: glowHex,
-        transparent: true,
-        opacity: tier >= 2 ? 0.46 : 0.28,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false
-      })
-    ));
-    aura.position.y = 0.0044;
+    const aura = markOwnMesh(
+      new THREE.Mesh(
+        new THREE.CylinderGeometry(0.034, 0.026, 0.48, 10),
+        new THREE.MeshBasicMaterial({
+          color: glowHex,
+          transparent: true,
+          opacity: tier >= 2 ? 0.45 : 0.28,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      )
+    );
+    aura.position.y = 0.42;
     holder.add(aura);
   }
   return holder;
 }
 
-// 2. เครื่องยิงหมุดแม่เหล็ก (รางแม่เหล็กคู่ + คอยล์เรืองแสงสีฟ้า)
+// 2. เครื่องยิงหมุดแม่เหล็ก (รางแม่เหล็กคู่ + คอยล์เรืองแสงสีฟ้า ยาว ~0.92m)
 function createRailgunMesh(glowHex: number): THREE.Group {
-  const holder = makeWeaponHolder(false);
-  const body = markOwnMesh(new THREE.Mesh(
-    new THREE.BoxGeometry(0.0008, 0.0042, 0.0011),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.3 })
-  ));
-  body.position.set(0, 0.0022, 0.0002);
+  const holder = makeHandWeaponHolder(false);
+  const body = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.056, 0.38, 12),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.78, roughness: 0.28 })
+    )
+  );
+  body.position.set(0, 0.2, 0.02);
   holder.add(body);
 
-  // รางเหล็กคู่ด้านหน้า + แกนแม่เหล็กสีฟ้า
-  const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.2 });
-  for (const ox of [-0.00032, 0.00032]) {
-    const rail = markOwnMesh(new THREE.Mesh(new THREE.BoxGeometry(0.00018, 0.0068, 0.00045), railMat));
-    rail.position.set(ox, 0.0064, 0.0002);
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.88, roughness: 0.18 });
+  for (const ox of [-0.034, 0.034]) {
+    const rail = markOwnMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.016, 0.66, 8), railMat));
+    rail.position.set(ox, 0.6, 0.02);
     holder.add(rail);
   }
 
-  const core = markOwnMesh(new THREE.Mesh(
-    new THREE.CylinderGeometry(0.00016, 0.00016, 0.0064, 8),
-    new THREE.MeshStandardMaterial({ color: glowHex, emissive: new THREE.Color(glowHex), emissiveIntensity: 1.5 })
-  ));
-  core.position.set(0, 0.0062, 0.0002);
+  const core = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.014, 0.62, 10),
+      new THREE.MeshStandardMaterial({ color: glowHex, emissive: new THREE.Color(glowHex), emissiveIntensity: 1.6 })
+    )
+  );
+  core.position.set(0, 0.58, 0.02);
   holder.add(core);
+
+  for (const ry of [0.38, 0.56, 0.74]) {
+    const coil = markOwnMesh(
+      new THREE.Mesh(
+        new THREE.TorusGeometry(0.042, 0.008, 8, 16),
+        new THREE.MeshStandardMaterial({ color: glowHex, emissive: new THREE.Color(glowHex), emissiveIntensity: 1.1 })
+      )
+    );
+    coil.rotation.x = Math.PI * 0.5;
+    coil.position.set(0, ry, 0.02);
+    holder.add(coil);
+  }
   return holder;
 }
 
-// 3. โล่ล้อเหล็ก (ล้อเหล็กซี่ลวดติดแขนซ้าย HandL + ด้ามกระแทก HandR)
+// 3. โล่ล้อเหล็ก (ล้อเหล็กซี่ลวดติดแขนซ้ายขนาดสมจริง 0.44m)
 function createWheelShieldMesh(glowHex: number): THREE.Group {
-  const holder = makeWeaponHolder(true);
-  const rim = markOwnMesh(new THREE.Mesh(
-    new THREE.TorusGeometry(0.0042, 0.00065, 8, 20),
-    new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.85, roughness: 0.35 })
-  ));
+  const holder = new THREE.Group();
+  holder.position.set(-0.07, 0.06, 0.05);
+  holder.rotation.set(0.2, -0.3, 0.15);
+
+  const rim = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.TorusGeometry(0.32, 0.046, 12, 24),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.85, roughness: 0.3 })
+    )
+  );
   rim.rotation.y = Math.PI * 0.5;
-  rim.position.set(-0.0008, 0.0016, 0.0014);
   holder.add(rim);
 
-  const hub = markOwnMesh(new THREE.Mesh(
-    new THREE.CylinderGeometry(0.0036, 0.0036, 0.00045, 16),
-    new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      metalness: 0.78,
-      roughness: 0.35,
-      emissive: new THREE.Color(glowHex),
-      emissiveIntensity: 0.35
-    })
-  ));
+  const hub = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.CylinderGeometry(0.27, 0.27, 0.036, 20),
+      new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        metalness: 0.78,
+        roughness: 0.32,
+        emissive: new THREE.Color(glowHex),
+        emissiveIntensity: 0.32
+      })
+    )
+  );
   hub.rotation.z = Math.PI * 0.5;
-  hub.position.set(-0.0008, 0.0016, 0.0014);
   holder.add(hub);
 
-  const ringGlow = markOwnMesh(new THREE.Mesh(
-    new THREE.TorusGeometry(0.0022, 0.00022, 6, 16),
-    new THREE.MeshBasicMaterial({ color: glowHex, transparent: true, opacity: 0.8 })
-  ));
+  const ringGlow = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.TorusGeometry(0.18, 0.016, 8, 20),
+      new THREE.MeshBasicMaterial({ color: glowHex, transparent: true, opacity: 0.88 })
+    )
+  );
   ringGlow.rotation.y = Math.PI * 0.5;
-  ringGlow.position.set(-0.0011, 0.0016, 0.0014);
+  ringGlow.position.x = -0.024;
   holder.add(ringGlow);
 
   return holder;
 }
 
-// 4. ส้อมเสียงยาว (ก้านโลหะยาว 1.7m ปลายสองง่ามเรืองแสงสีเขียวมรกต-ฟ้า)
+// 4. ส้อมเสียงยาว (ก้านโลหะยาว ~1.45m ปลายสองง่ามเรืองแสงสีเขียวมรกต-ฟ้า)
 function createTuningForkMesh(glowHex: number): THREE.Group {
-  const holder = makeWeaponHolder(false);
+  const holder = makeHandWeaponHolder(false);
   const metalMat = new THREE.MeshStandardMaterial({
-    color: 0xcbd5e1,
+    color: 0xdbeafe,
     metalness: 0.9,
     roughness: 0.18,
     emissive: new THREE.Color(glowHex),
     emissiveIntensity: 0.45
   });
 
-  const stem = markOwnMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.0002, 0.00024, 0.009, 8), metalMat));
-  stem.position.y = 0.0036;
+  const stem = markOwnMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.85, 10), metalMat));
+  stem.position.y = 0.26;
   holder.add(stem);
 
-  const cross = markOwnMesh(new THREE.Mesh(new THREE.BoxGeometry(0.0022, 0.00035, 0.00035), metalMat));
-  cross.position.y = 0.0082;
-  holder.add(cross);
+  const bridge = markOwnMesh(new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.018, 8, 16, Math.PI), metalMat));
+  bridge.rotation.z = Math.PI;
+  bridge.position.y = 0.76;
+  holder.add(bridge);
 
   const prongMat = new THREE.MeshStandardMaterial({
     color: glowHex,
     emissive: new THREE.Color(glowHex),
-    emissiveIntensity: 1.35,
-    metalness: 0.7,
-    roughness: 0.2
+    emissiveIntensity: 1.4,
+    metalness: 0.72,
+    roughness: 0.18
   });
-  for (const px of [-0.00095, 0.00095]) {
-    const prong = markOwnMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.00018, 0.00022, 0.0062, 8), prongMat));
-    prong.position.set(px, 0.0114, 0);
+  for (const px of [-0.088, 0.088]) {
+    const prong = markOwnMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, 0.54, 10), prongMat));
+    prong.position.set(px, 1.03, 0);
     holder.add(prong);
   }
   return holder;
 }
 
-function tintPartMaterials(
-  mesh: THREE.SkinnedMesh,
-  kind: 'head' | 'top' | 'bottom' | 'shoes' | 'back',
-  colors: { primary?: string; secondary?: string; accent?: string; hair?: string; skin?: string }
-): THREE.Material | THREE.Material[] {
-  const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  const cloned = srcMats.map((m) => {
-    const mat = m.clone();
-    if (mat instanceof THREE.MeshStandardMaterial) {
-      mat.roughness = Math.min(0.8, Math.max(0.35, mat.roughness));
-      mat.metalness = Math.min(0.25, mat.metalness);
+// เป้วิทยุสนาม 3D ทรงมนละเอียด (ติดกระดูก Spine2 — ไม่มีรูปทรงกล่องทื่อๆ!)
+function createSculptedRadioPack(primary: string, secondary: string, isCoilPack: boolean): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(0, 0.08, -0.17);
 
-      if (mat.name === 'Skin' && colors.skin) {
-        mat.color.set(colors.skin);
-      } else if ((mat.name === 'Hair' || mat.name === 'Eyebrows') && colors.hair) {
-        mat.color.set(colors.hair);
-      } else if (kind === 'top') {
-        if (mat.name === 'Tie' || mat.name === 'Earrings' || mat.name === 'Gold') {
-          if (colors.accent) mat.color.set(colors.accent);
-        } else if (mat.name === 'White' || mat.name === 'LightBlue' || mat.name === 'LightGreen') {
-          if (colors.secondary) mat.color.set(colors.secondary);
-        } else if (mat.name !== 'Skin' && mat.name !== 'Eye') {
-          if (colors.primary) mat.color.set(colors.primary);
-        }
-      } else if (kind === 'bottom' || kind === 'shoes') {
-        if (mat.name === 'White' || mat.name === 'Grey' || mat.name === 'LightBlue') {
-          if (colors.secondary) mat.color.set(colors.secondary);
-        } else if (mat.name !== 'Skin') {
-          if (colors.primary) mat.color.set(colors.primary);
-        }
-      } else if (kind === 'back') {
-        if (mat.name === 'Gold' || mat.name === 'LightGreen' || mat.name === 'Brown2') {
-          if (colors.secondary) mat.color.set(colors.secondary);
-        } else {
-          if (colors.primary) mat.color.set(colors.primary);
-        }
-      }
-    }
-    return mat;
+  const bodyMat = new THREE.MeshStandardMaterial({ color: primary, roughness: 0.52, metalness: 0.32 });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: secondary,
+    emissive: new THREE.Color(secondary),
+    emissiveIntensity: 0.65,
+    roughness: 0.3,
+    metalness: 0.55
   });
-  return Array.isArray(mesh.material) ? cloned : cloned[0];
+
+  // กระบอกวิทยุคู่โค้งมน
+  for (const ox of [-0.085, 0.085]) {
+    const pod = markOwnMesh(new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.18, 8, 12), bodyMat));
+    pod.position.set(ox, 0, 0);
+    g.add(pod);
+  }
+
+  // จานคลื่นตรงกลาง
+  const dial = markOwnMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.075, 0.06, 16), trimMat));
+  dial.rotation.x = Math.PI * 0.5;
+  dial.position.set(0, 0.02, -0.05);
+  g.add(dial);
+
+  // เสาวิทยุสนามเรียวสูง
+  const antenna = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.CylinderGeometry(0.005, 0.01, 0.44, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.25 })
+    )
+  );
+  antenna.position.set(0.11, 0.28, -0.02);
+  antenna.rotation.z = -0.14;
+  g.add(antenna);
+
+  const tip = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.SphereGeometry(0.022, 10, 8),
+      new THREE.MeshStandardMaterial({ color: secondary, emissive: new THREE.Color(secondary), emissiveIntensity: 1.4 })
+    )
+  );
+  tip.position.set(0.14, 0.49, -0.02);
+  g.add(tip);
+
+  if (isCoilPack) {
+    const coilRing = markOwnMesh(
+      new THREE.Mesh(
+        new THREE.TorusGeometry(0.15, 0.016, 10, 22),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.2 })
+      )
+    );
+    coilRing.position.set(0, 0.04, -0.08);
+    g.add(coilRing);
+  }
+  return g;
 }
 
-// ===== ตัวละครผู้เล่นแบบ Modular 3D (ใช้ได้ทั้งตัวเราและเพื่อน Co-op 2–4 คน!) =====
+// เกราะไหล่/ตราสื่อสารโค้งมนสำหรับชุด Rare/Epic (Top ที่มี armor/coat)
+function createTacticalShoulderTrim(accentHex: string, primaryHex: string): {
+  chestBadge: THREE.Group;
+  padL: THREE.Group;
+  padR: THREE.Group;
+} {
+  const padMat = new THREE.MeshStandardMaterial({ color: primaryHex, roughness: 0.4, metalness: 0.58 });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: new THREE.Color(accentHex),
+    emissiveIntensity: 0.9,
+    roughness: 0.25,
+    metalness: 0.5
+  });
+
+  const makePad = (side: -1 | 1) => {
+    const pg = new THREE.Group();
+    const dome = markOwnMesh(
+      new THREE.Mesh(new THREE.SphereGeometry(0.095, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), padMat)
+    );
+    dome.position.set(side * 0.02, 0.03, 0);
+    dome.rotation.z = -side * 0.55;
+    pg.add(dome);
+
+    const stripe = markOwnMesh(new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.011, 8, 16, Math.PI), glowMat));
+    stripe.position.set(side * 0.025, 0.04, 0);
+    stripe.rotation.z = -side * 0.55;
+    pg.add(stripe);
+    return pg;
+  };
+
+  const chestBadge = new THREE.Group();
+  chestBadge.position.set(0, 0.1, 0.145);
+  const emblem = markOwnMesh(new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.02, 14), glowMat));
+  emblem.rotation.x = Math.PI * 0.5;
+  chestBadge.add(emblem);
+
+  return { chestBadge, padL: makePad(1), padR: makePad(-1) };
+}
+
+// กระบังหน้า/หูฟังวิทยุโค้งมนสำหรับสไตล์ 'adventurer'
+function createRadioVisorAccessory(accentHex: string): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(0, 0.06, 0.015);
+  const band = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.TorusGeometry(0.115, 0.013, 8, 20, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 })
+    )
+  );
+  band.position.y = 0.06;
+  g.add(band);
+
+  const visor = markOwnMesh(
+    new THREE.Mesh(
+      new THREE.CylinderGeometry(0.108, 0.108, 0.044, 18, 1, true, -Math.PI * 0.32, Math.PI * 0.64),
+      new THREE.MeshStandardMaterial({
+        color: accentHex,
+        emissive: new THREE.Color(accentHex),
+        emissiveIntensity: 0.85,
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide
+      })
+    )
+  );
+  visor.position.set(0, 0.025, 0.015);
+  g.add(visor);
+  return g;
+}
+
+// ผสมสีเนื้อผ้าเข้ากับเท็กซ์เจอร์เดิมอย่างละมุน (ไม่มืดทึบ รักษาจีบผ้าและสีหน้าสมจริง)
+function tintSmoothMaterial(
+  srcMat: THREE.Material,
+  targetHex: string | undefined,
+  blendWeight: number,
+  preserveTextureLift = 0.32
+): THREE.Material {
+  const mat = srcMat.clone();
+  if (mat instanceof THREE.MeshStandardMaterial && targetHex) {
+    const tint = new THREE.Color(targetHex);
+    const white = new THREE.Color(0xffffff);
+    // ผสมสีเป้าหมายกับสีขาวเล็กน้อยเพื่อคูณกับ Diffuse Map ของ ReadyPlayerMe แล้วยังคงลายผ้าคมชัด
+    const lifted = tint.clone().lerp(white, preserveTextureLift);
+    mat.color.lerp(lifted, blendWeight);
+    mat.roughness = Math.min(0.82, Math.max(0.32, mat.roughness));
+    mat.metalness = Math.min(0.32, mat.metalness);
+  }
+  return mat;
+}
+
+// ===== ตัวละครผู้เล่น 3D ทรงมนสมจริง (เปลี่ยนชุด 3D + อาวุธ 4 สาย + Co-op 2–4 คน!) =====
 export class ModularHeroRig {
   public readonly root = new THREE.Group();
   public readonly bodyPivot = new THREE.Group();
-  public readonly modelRoot: THREE.Object3D;
-  private readonly partHost: THREE.Object3D;
-  private readonly heroBonesByName = new Map<string, THREE.Bone>();
-  private readonly mixer: THREE.AnimationMixer;
-  private readonly actions: Record<NfAnimKey, THREE.AnimationAction>;
-  private readonly handR: THREE.Object3D | null;
-  private readonly handL: THREE.Object3D | null;
-  private readonly hipsBone: THREE.Object3D | null;
-  private readonly torsoBone: THREE.Object3D | null;
 
-  private partSubtrees: THREE.Object3D[] = [];
+  private modelRoot: THREE.Object3D | null = null;
+  private partHost: THREE.Object3D | null = null;
+  private bonesByName = new Map<string, THREE.Bone>();
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions: Partial<Record<NfAnimKey, THREE.AnimationAction>> = {};
+  private handR: THREE.Object3D | null = null;
+  private handL: THREE.Object3D | null = null;
+  private spine2: THREE.Object3D | null = null;
+  private headBone: THREE.Object3D | null = null;
+  private armL: THREE.Object3D | null = null;
+  private armR: THREE.Object3D | null = null;
+
+  private activeGender: 'male' | 'female' | null = null;
+  private swappedMeshes: THREE.Object3D[] = [];
   private weaponGroupR: THREE.Group | null = null;
   private weaponGroupL: THREE.Group | null = null;
   private weaponLight: THREE.PointLight | null = null;
+  private backPackGroup: THREE.Group | null = null;
+  private visorGroup: THREE.Group | null = null;
+  private armorAttachments: THREE.Group[] = [];
   private materialSnapshot: Array<{ mat: THREE.MeshStandardMaterial; emissive: THREE.Color; intensity: number }> = [];
 
-  // เอฟเฟกต์ติดตัว: โล่คลื่น + แนวป้อมเคลื่อนที่ + ป้ายชื่อเพื่อน Co-op
   private readonly shieldSphere: THREE.Mesh;
   private readonly bastionWall: THREE.Mesh;
   private nameSprite: THREE.Sprite | null = null;
@@ -391,48 +570,12 @@ export class ModularHeroRig {
   private currentYaw = 0;
 
   constructor(private readonly bundle: NfModelBundle, showNameTag = false) {
-    this.modelRoot = SkeletonUtils.clone(bundle.templates.suit);
-    this.bodyPivot.add(this.modelRoot);
     this.root.add(this.bodyPivot);
 
-    this.partHost = this.modelRoot.getObjectByName('RootNode') ?? this.modelRoot;
-    const toRemove: THREE.Object3D[] = [];
-    this.modelRoot.traverse((obj) => {
-      if (obj instanceof THREE.Bone) this.heroBonesByName.set(obj.name, obj);
-      if (/^(Suit_|Casual_|Punk_|Swat_|Adventurer_|Backpack)/.test(obj.name) && obj.parent === this.partHost) {
-        toRemove.push(obj);
-      }
-    });
-    for (const node of toRemove) node.parent?.remove(node);
-
-    this.hipsBone = this.modelRoot.getObjectByName('Hips') ?? null;
-    this.torsoBone = this.modelRoot.getObjectByName('Torso') ?? null;
-    this.handR = this.modelRoot.getObjectByName('HandR') ?? null;
-    this.handL = this.modelRoot.getObjectByName('HandL') ?? null;
-
-    const hipsRestY = this.hipsBone ? this.hipsBone.position.y : 0.00894;
-    const remapped = getRemappedClips(bundle, hipsRestY);
-    this.mixer = new THREE.AnimationMixer(this.modelRoot);
-
-    const actions = {} as Record<NfAnimKey, THREE.AnimationAction>;
-    (Object.keys(remapped) as NfAnimKey[]).forEach((k) => {
-      const act = this.mixer.clipAction(remapped[k]);
-      if (k === 'idle' || k === 'idle_combat' || k === 'walk' || k === 'run') {
-        act.setLoop(THREE.LoopRepeat, Infinity);
-      } else {
-        act.setLoop(THREE.LoopOnce, 1);
-        act.clampWhenFinished = true;
-      }
-      actions[k] = act;
-    });
-    this.actions = actions;
-    this.actions.idle_combat.play();
-
-    // ฟองโล่คลื่น (ส้อมเสียง สกิล 4 / โล่ล้อเหล็ก สกิล 3)
     this.shieldSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(1.05, 16, 12),
+      new THREE.SphereGeometry(0.95, 18, 14),
       new THREE.MeshBasicMaterial({
-        color: 0x4ade80,
+        color: 0x38bdf8,
         transparent: true,
         opacity: 0.22,
         wireframe: true,
@@ -440,22 +583,22 @@ export class ModularHeroRig {
         depthWrite: false
       })
     );
-    this.shieldSphere.position.y = 1.0;
+    this.shieldSphere.position.y = 1.05;
     this.shieldSphere.visible = false;
     this.root.add(this.shieldSphere);
 
-    // แนวกำแพงพลังงานป้อมเคลื่อนที่ (โล่ล้อเหล็ก สกิล 4)
     this.bastionWall = new THREE.Mesh(
-      new THREE.BoxGeometry(2.8, 1.85, 0.14),
+      new THREE.CylinderGeometry(1.05, 1.05, 1.5, 18, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
       new THREE.MeshBasicMaterial({
         color: 0xf97316,
         transparent: true,
         opacity: 0.34,
+        side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false
       })
     );
-    this.bastionWall.position.set(0, 0.95, 1.15);
+    this.bastionWall.position.set(0, 0.95, 0.2);
     this.bastionWall.visible = false;
     this.bodyPivot.add(this.bastionWall);
 
@@ -476,18 +619,6 @@ export class ModularHeroRig {
       this.nameSprite = null;
       this.lastNameLabel = '';
     }
-  }
-
-  private disposeWeaponGroup(g: THREE.Group | null): void {
-    if (!g) return;
-    g.parent?.remove(g);
-    g.traverse((o) => {
-      if (o instanceof THREE.Mesh) {
-        if (o.userData.ownGeo) o.geometry.dispose();
-        const ms = Array.isArray(o.material) ? o.material : [o.material];
-        ms.forEach((m) => m.dispose());
-      }
-    });
   }
 
   private createNameSprite(): void {
@@ -526,121 +657,262 @@ export class ModularHeroRig {
     mat.map!.needsUpdate = true;
   }
 
+  private clearSwappedParts(): void {
+    for (const obj of this.swappedMeshes) {
+      obj.parent?.remove(obj);
+      obj.traverse((o) => {
+        if (o instanceof THREE.SkinnedMesh) {
+          o.skeleton?.dispose();
+          const ms = Array.isArray(o.material) ? o.material : [o.material];
+          ms.forEach((m) => m.dispose());
+        }
+      });
+    }
+    this.swappedMeshes = [];
+    disposeGroupDeep(this.backPackGroup);
+    this.backPackGroup = null;
+    disposeGroupDeep(this.visorGroup);
+    this.visorGroup = null;
+    for (const a of this.armorAttachments) disposeGroupDeep(a);
+    this.armorAttachments = [];
+  }
+
+  private disposeBaseRig(): void {
+    this.clearSwappedParts();
+    disposeGroupDeep(this.weaponGroupR);
+    disposeGroupDeep(this.weaponGroupL);
+    this.weaponGroupR = null;
+    this.weaponGroupL = null;
+    if (this.weaponLight) {
+      this.weaponLight.parent?.remove(this.weaponLight);
+      this.weaponLight.dispose();
+      this.weaponLight = null;
+    }
+    if (this.mixer && this.modelRoot) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.modelRoot);
+    }
+    if (this.modelRoot) {
+      this.bodyPivot.remove(this.modelRoot);
+      this.modelRoot.traverse((o) => {
+        if (o instanceof THREE.SkinnedMesh) {
+          o.skeleton?.dispose();
+          const ms = Array.isArray(o.material) ? o.material : [o.material];
+          ms.forEach((m) => m.dispose());
+        }
+      });
+    }
+    this.modelRoot = null;
+    this.partHost = null;
+    this.mixer = null;
+    this.actions = {};
+    this.bonesByName.clear();
+    this.materialSnapshot = [];
+    this.handR = null;
+    this.handL = null;
+    this.spine2 = null;
+    this.headBone = null;
+    this.armL = null;
+    this.armR = null;
+  }
+
+  private ensureBaseSkeleton(gender: 'male' | 'female'): void {
+    if (this.activeGender === gender && this.modelRoot) return;
+    this.disposeBaseRig();
+    this.activeGender = gender;
+
+    const srcTemplate = gender === 'female' ? this.bundle.heroFemale : this.bundle.heroMale;
+    this.modelRoot = SkeletonUtils.clone(srcTemplate);
+    this.bodyPivot.add(this.modelRoot);
+
+    this.partHost = this.modelRoot;
+    this.bonesByName.clear();
+    const toRemove: THREE.Object3D[] = [];
+    this.modelRoot.traverse((obj) => {
+      if (obj instanceof THREE.Bone) this.bonesByName.set(obj.name, obj);
+      if (obj instanceof THREE.SkinnedMesh) {
+        if (
+          obj.name === 'Wolf3D_Outfit_Top' ||
+          obj.name === 'Wolf3D_Outfit_Bottom' ||
+          obj.name === 'Wolf3D_Outfit_Footwear' ||
+          obj.name === 'Wolf3D_Hair' ||
+          obj.name === 'Wolf3D_Beard'
+        ) {
+          toRemove.push(obj);
+        } else {
+          // โคลน material ของหัว/ตา/ลำตัวแยกเป็นของตัวละครนี้เพื่อไม่ให้แชร์สีกับตัวอื่น
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          obj.frustumCulled = false;
+          obj.material = Array.isArray(obj.material) ? obj.material.map((m) => m.clone()) : obj.material.clone();
+        }
+      }
+    });
+    for (const rem of toRemove) rem.parent?.remove(rem);
+
+    const hips = this.bonesByName.get('Hips');
+    this.handR = this.bonesByName.get('RightHand') ?? null;
+    this.handL = this.bonesByName.get('LeftHand') ?? null;
+    this.spine2 = this.bonesByName.get('Spine2') ?? null;
+    this.headBone = this.bonesByName.get('Head') ?? null;
+    this.armL = this.bonesByName.get('LeftArm') ?? null;
+    this.armR = this.bonesByName.get('RightArm') ?? null;
+
+    const remapped = getRemappedClips(this.bundle, '', hips ? hips.position.y : 1.019, true);
+    this.mixer = new THREE.AnimationMixer(this.modelRoot);
+    this.actions = {};
+    (Object.keys(remapped) as NfAnimKey[]).forEach((k) => {
+      const act = this.mixer!.clipAction(remapped[k]);
+      if (k === 'idle' || k === 'idle_f' || k === 'idle_combat' || k === 'walk' || k === 'run') {
+        act.setLoop(THREE.LoopRepeat, Infinity);
+      } else {
+        act.setLoop(THREE.LoopOnce, 1);
+        act.clampWhenFinished = true;
+      }
+      this.actions[k] = act;
+    });
+    const initIdle: NfAnimKey = gender === 'female' ? 'idle_f' : 'idle_combat';
+    this.currentAnim = initIdle;
+    this.actions[initIdle]?.play();
+  }
+
+  private attachModularMesh(
+    template: THREE.Group,
+    matcher: (mesh: THREE.SkinnedMesh) => boolean,
+    tintHex: string | undefined,
+    blendWeight: number
+  ): void {
+    if (!this.partHost) return;
+    let srcMesh: THREE.SkinnedMesh | null = null;
+    template.traverse((o) => {
+      if (!srcMesh && o instanceof THREE.SkinnedMesh && matcher(o)) {
+        srcMesh = o;
+      }
+    });
+    if (!srcMesh) return;
+
+    const orig = srcMesh as THREE.SkinnedMesh;
+    const cloned = orig.clone();
+    cloned.castShadow = true;
+    cloned.receiveShadow = true;
+    cloned.frustumCulled = false;
+    cloned.material = Array.isArray(orig.material)
+      ? orig.material.map((m) => tintSmoothMaterial(m, tintHex, blendWeight))
+      : tintSmoothMaterial(orig.material, tintHex, blendWeight);
+
+    const mappedBones = orig.skeleton.bones.map((b) => this.bonesByName.get(b.name) ?? b);
+    const inverses = orig.skeleton.boneInverses.map((m) => m.clone());
+    cloned.bind(new THREE.Skeleton(mappedBones, inverses), orig.bindMatrix);
+
+    this.partHost.add(cloned);
+    this.swappedMeshes.push(cloned);
+  }
+
   public syncEquipment(appearance: AppearanceConfig, equipment: EquipmentLoadout): void {
     const sig = JSON.stringify({ appearance, equipment });
     if (sig === this.lastLoadoutSig) return;
     this.lastLoadoutSig = sig;
 
-    this.bodyPivot.scale.setScalar(appearance.bodyScale * 1.05);
+    const gender: 'male' | 'female' = appearance.hairSource === 'casual' ? 'female' : 'male';
+    this.ensureBaseSkeleton(gender);
+    if (!this.modelRoot) return;
 
-    for (const sub of this.partSubtrees) {
-      sub.parent?.remove(sub);
-      sub.traverse((o) => {
-        if (o instanceof THREE.SkinnedMesh) {
-          o.skeleton?.dispose();
-          const mats = Array.isArray(o.material) ? o.material : [o.material];
-          mats.forEach((mat) => mat.dispose());
-        }
-      });
-    }
-    this.partSubtrees = [];
-    this.materialSnapshot = [];
+    const safeScale = Number.isFinite(appearance.bodyScale) ? Math.max(0.94, Math.min(1.08, appearance.bodyScale)) : 1.0;
+    this.bodyPivot.scale.setScalar(safeScale);
 
-    const attachPart = (
-      source: ModelPartSource,
-      nodeName: string,
-      kind: 'head' | 'top' | 'bottom' | 'shoes' | 'back',
-      colors: { primary?: string; secondary?: string; accent?: string; hair?: string; skin?: string }
-    ) => {
-      const tpl = this.bundle.templates[source];
-      if (!tpl) return;
-      const srcNode = tpl.getObjectByName(nodeName);
-      if (!srcNode) return;
+    // ล้างชิ้นส่วนเก่าแล้วประกอบชิ้นส่วน 3D ใหม่ตามอุปกรณ์ที่สวมใส่
+    this.clearSwappedParts();
 
-      const srcMeshes: THREE.SkinnedMesh[] = [];
-      srcNode.traverse((o) => {
-        if (o instanceof THREE.SkinnedMesh) srcMeshes.push(o);
-      });
-
-      const clonedNode = srcNode.clone(true);
-      const clonedMeshes: THREE.SkinnedMesh[] = [];
-      clonedNode.traverse((o) => {
-        if (o instanceof THREE.SkinnedMesh) clonedMeshes.push(o);
-      });
-
-      for (let i = 0; i < clonedMeshes.length; i++) {
-        const mesh = clonedMeshes[i];
-        const orig = srcMeshes[i];
-        if (!orig || !orig.skeleton) continue;
-
-        mesh.material = tintPartMaterials(orig, kind, colors);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
-
-        const mappedBones: THREE.Bone[] = orig.skeleton.bones.map(
-          (b) => this.heroBonesByName.get(b.name) ?? b
-        );
-        const inverses = orig.skeleton.boneInverses.map((m) => m.clone());
-        const newSkeleton = new THREE.Skeleton(mappedBones, inverses);
-        mesh.bind(newSkeleton, orig.bindMatrix);
-
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    // ปรับโทนสีผิวอย่างเป็นธรรมชาติ (ยังคงลายใบหน้า คิ้ว จมูก ปาก คมชัด!)
+    this.modelRoot.traverse((o) => {
+      if (!(o instanceof THREE.SkinnedMesh)) return;
+      if (o.name === 'Wolf3D_Head' || o.name === 'Wolf3D_Body') {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {
           if (m instanceof THREE.MeshStandardMaterial) {
-            this.materialSnapshot.push({ mat: m, emissive: m.emissive.clone(), intensity: m.emissiveIntensity });
+            m.color.set('#ffffff').lerp(new THREE.Color(appearance.skinTone || '#f2c7a5'), 0.24);
           }
         }
       }
-
-      this.partHost.add(clonedNode);
-      this.partSubtrees.push(clonedNode);
-    };
-
-    const safeHairSrc: ModelPartSource = PART_PREFIX[appearance.hairSource] ? appearance.hairSource : 'suit';
-    const headPrefix = PART_PREFIX[safeHairSrc];
-    attachPart(safeHairSrc, `${headPrefix}_Head`, 'head', {
-      hair: appearance.hairColor,
-      skin: appearance.skinTone
     });
 
-    const topDef = getItemDef(equipment.top);
-    const topSrc: ModelPartSource = topDef?.partSource ?? 'casual';
-    attachPart(topSrc, `${PART_PREFIX[topSrc]}_Body`, 'top', {
-      primary: topDef?.primaryColor,
-      secondary: topDef?.secondaryColor,
-      accent: topDef?.accentColor,
-      skin: appearance.skinTone
-    });
+    const maleBase = this.bundle.heroMale;
+    const streetBase = this.bundle.heroStreet;
+    const femaleBase = this.bundle.heroFemale;
 
-    const botDef = getItemDef(equipment.bottom);
-    const botSrc: ModelPartSource = botDef?.partSource ?? 'casual';
-    attachPart(botSrc, `${PART_PREFIX[botSrc]}_Legs`, 'bottom', {
-      primary: botDef?.primaryColor,
-      secondary: botDef?.secondaryColor,
-      skin: appearance.skinTone
-    });
-
-    const shoeDef = getItemDef(equipment.shoes);
-    const shoeSrc: ModelPartSource = shoeDef?.partSource ?? 'casual';
-    attachPart(shoeSrc, `${PART_PREFIX[shoeSrc]}_Feet`, 'shoes', {
-      primary: shoeDef?.primaryColor,
-      secondary: shoeDef?.secondaryColor
-    });
-
-    if (equipment.back) {
-      const backDef = getItemDef(equipment.back);
-      if (backDef?.hasBackpack) {
-        attachPart('adventurer', 'Backpack', 'back', {
-          primary: backDef.primaryColor,
-          secondary: backDef.secondaryColor
-        });
+    // 1. ทรงผม / หมวก 3D จริง
+    if (gender === 'female') {
+      this.attachModularMesh(femaleBase, (m) => m.name === 'Wolf3D_Hair', appearance.hairColor, 0.72);
+    } else if (appearance.hairSource === 'punk') {
+      // สไตล์หมวกสตรีท (จาก hero_street.glb)
+      this.attachModularMesh(
+        streetBase,
+        (m) => {
+          const matName = !Array.isArray(m.material) ? m.material.name : '';
+          return m.name === 'Mesh' || matName === 'Wolf3D_Headwear';
+        },
+        appearance.hairColor,
+        0.62
+      );
+    } else {
+      this.attachModularMesh(maleBase, (m) => m.name === 'Wolf3D_Hair', appearance.hairColor, 0.78);
+      if (appearance.hairSource === 'adventurer' && this.headBone) {
+        const topDef = getItemDef(equipment.top);
+        this.visorGroup = createRadioVisorAccessory(topDef?.accentColor ?? '#38bdf8');
+        this.headBone.add(this.visorGroup);
       }
     }
 
-    // สลับโมเดลอาวุธ 3D ครบ 4 สาย!
-    this.disposeWeaponGroup(this.weaponGroupR);
-    this.disposeWeaponGroup(this.weaponGroupL);
+    // 2. เสื้อ 3D (สลับซิลลูเอตจริงระหว่างเสื้อเชิ้ต/เสื้อช็อป กับ แจ็กเก็ต/เสื้อโค้ตสตรีท + เกราะไหล่โค้งมน!)
+    const topDef = getItemDef(equipment.top);
+    const useJacketMesh =
+      gender === 'male' &&
+      (topDef?.partSource === 'punk' || topDef?.partSource === 'swat' || topDef?.partSource === 'adventurer');
+    const topTemplate = gender === 'female' ? femaleBase : useJacketMesh ? streetBase : maleBase;
+    this.attachModularMesh(topTemplate, (m) => m.name === 'Wolf3D_Outfit_Top', topDef?.primaryColor, 0.85);
+
+    if (
+      topDef &&
+      (topDef.rarity === 'rare' || topDef.rarity === 'epic' || topDef.partSource === 'swat') &&
+      this.spine2 &&
+      this.armL &&
+      this.armR
+    ) {
+      const trim = createTacticalShoulderTrim(topDef.accentColor ?? '#f59e0b', topDef.primaryColor ?? '#334155');
+      this.spine2.add(trim.chestBadge);
+      this.armL.add(trim.padL);
+      this.armR.add(trim.padR);
+      this.armorAttachments.push(trim.chestBadge, trim.padL, trim.padR);
+    }
+
+    // 3. กางเกง 3D
+    const botDef = getItemDef(equipment.bottom);
+    const useStreetPants = gender === 'male' && (botDef?.partSource === 'punk' || botDef?.partSource === 'swat' || botDef?.partSource === 'adventurer');
+    const botTemplate = gender === 'female' ? femaleBase : useStreetPants ? streetBase : maleBase;
+    this.attachModularMesh(botTemplate, (m) => m.name === 'Wolf3D_Outfit_Bottom', botDef?.primaryColor, 0.82);
+
+    // 4. รองเท้า 3D
+    const shoeDef = getItemDef(equipment.shoes);
+    const useBoots = gender === 'male' && (shoeDef?.partSource === 'swat' || shoeDef?.partSource === 'adventurer');
+    const shoeTemplate = gender === 'female' ? femaleBase : useBoots ? streetBase : maleBase;
+    this.attachModularMesh(shoeTemplate, (m) => m.name === 'Wolf3D_Outfit_Footwear', shoeDef?.primaryColor, 0.82);
+
+    // 5. เป้วิทยุสนาม 3D ทรงมน (ติดกระดูก Spine2)
+    if (equipment.back && this.spine2) {
+      const backDef = getItemDef(equipment.back);
+      if (backDef?.hasBackpack) {
+        this.backPackGroup = createSculptedRadioPack(
+          backDef.primaryColor ?? '#334155',
+          backDef.secondaryColor ?? '#38bdf8',
+          equipment.back === 'back_coil_pack'
+        );
+        this.spine2.add(this.backPackGroup);
+      }
+    }
+
+    // 6. สลับอาวุธ 3D ครบ 4 สายขนาดสมจริงเป็นเมตร!
+    disposeGroupDeep(this.weaponGroupR);
+    disposeGroupDeep(this.weaponGroupL);
     this.weaponGroupR = null;
     this.weaponGroupL = null;
     if (this.weaponLight) {
@@ -687,9 +959,21 @@ export class ModularHeroRig {
     const lightHost = this.weaponGroupR ?? this.weaponGroupL;
     if (lightHost && (tier >= 1 || wKind !== 'baton')) {
       this.weaponLight = new THREE.PointLight(glow, tier >= 2 ? 1.8 : 1.15, 4.4);
-      this.weaponLight.position.set(0, 0.006, 0.002);
+      this.weaponLight.position.set(0, 0.45, 0.08);
       lightHost.add(this.weaponLight);
     }
+
+    // เก็บ snapshot วัสดุสำหรับเอฟเฟกต์แฟลชโดนตี / Parry / Guard / Dash
+    this.materialSnapshot = [];
+    this.modelRoot.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of ms) {
+        if (m instanceof THREE.MeshStandardMaterial) {
+          this.materialSnapshot.push({ mat: m, emissive: m.emissive.clone(), intensity: m.emissiveIntensity });
+        }
+      }
+    });
   }
 
   private play(key: NfAnimKey, fade: number, timeScale: number, forceRestart = false): void {
@@ -732,8 +1016,8 @@ export class ModularHeroRig {
     let proceduralDropY = 0;
 
     if (player.dashTimer > 0) {
-      this.play('roll', 0.05, 2.4);
-      proceduralLeanX = 0.25;
+      this.play('roll', 0.06, 2.0);
+      proceduralLeanX = 0.22;
       this.lastAttackId = '';
     } else if (player.attack) {
       const atk = player.attack;
@@ -747,79 +1031,71 @@ export class ModularHeroRig {
 
       switch (atk.animKey) {
         case 'baton_l':
-          this.play('punch_l', 0.05, atk.phase === 'windup' ? 0.85 : 2.1, isFresh);
-          proceduralTwist = atk.phase === 'windup' ? 0.35 * pWind : THREE.MathUtils.lerp(0.35, -0.55, pAct) * (1 - pRec * 0.6);
-          proceduralLeanX = 0.14 * (1 - pRec);
+          this.play('punch_l', 0.05, atk.phase === 'windup' ? 0.9 : 2.1, isFresh);
+          proceduralTwist = atk.phase === 'windup' ? 0.3 * pWind : THREE.MathUtils.lerp(0.3, -0.45, pAct) * (1 - pRec * 0.6);
+          proceduralLeanX = 0.1 * (1 - pRec);
           break;
         case 'baton_r':
-          this.play('punch_r', 0.05, atk.phase === 'windup' ? 0.85 : 2.1, isFresh);
-          proceduralTwist = atk.phase === 'windup' ? -0.4 * pWind : THREE.MathUtils.lerp(-0.4, 0.58, pAct) * (1 - pRec * 0.6);
-          proceduralLeanX = 0.16 * (1 - pRec);
+          this.play('punch_r', 0.05, atk.phase === 'windup' ? 0.9 : 2.1, isFresh);
+          proceduralTwist = atk.phase === 'windup' ? -0.35 * pWind : THREE.MathUtils.lerp(-0.35, 0.48, pAct) * (1 - pRec * 0.6);
+          proceduralLeanX = 0.12 * (1 - pRec);
           break;
         case 'baton_heavy':
-          this.play('slash', 0.05, atk.phase === 'windup' ? 0.65 : atk.phase === 'active' ? 2.6 : 1.1, isFresh);
-          proceduralDropY = atk.phase === 'windup' ? -0.14 * pWind : -0.14 * (1 - pRec);
-          proceduralTwist = atk.phase === 'windup' ? -0.75 * pWind : THREE.MathUtils.lerp(-0.75, 1.05, pAct) * (1 - pRec * 0.7);
-          proceduralLeanX = 0.22 * (1 - pRec * 0.8);
+          this.play('slash', 0.05, atk.phase === 'windup' ? 0.75 : atk.phase === 'active' ? 2.4 : 1.1, isFresh);
+          proceduralDropY = atk.phase === 'windup' ? -0.08 * pWind : -0.08 * (1 - pRec);
+          proceduralLeanX = 0.15 * (1 - pRec * 0.8);
           break;
         case 'skill_elbow':
-          this.play('kick_r', 0.05, atk.phase === 'windup' ? 0.9 : 2.2, isFresh);
-          proceduralLeanX = 0.32 * (1 - pRec);
-          proceduralTwist = 0.42 * (1 - pRec);
+          this.play('kick_r', 0.05, atk.phase === 'windup' ? 1.0 : 2.0, isFresh);
+          proceduralLeanX = 0.18 * (1 - pRec);
           break;
         case 'skill_sweep':
-          this.play('slash', 0.06, atk.phase === 'windup' ? 0.52 : atk.phase === 'active' ? 2.9 : 0.85, isFresh);
-          proceduralDropY = atk.phase === 'windup' ? -0.18 * pWind : -0.18 * (1 - pRec);
-          proceduralTwist = atk.phase === 'windup' ? -0.95 * pWind : THREE.MathUtils.lerp(-0.95, 1.35, pAct) * (1 - pRec * 0.65);
-          proceduralLeanX = 0.24 * (1 - pRec * 0.7);
+          this.play('slash', 0.06, atk.phase === 'windup' ? 0.65 : atk.phase === 'active' ? 2.5 : 0.95, isFresh);
+          proceduralDropY = atk.phase === 'windup' ? -0.1 * pWind : -0.1 * (1 - pRec);
+          proceduralTwist = atk.phase === 'windup' ? -0.6 * pWind : THREE.MathUtils.lerp(-0.6, 0.9, pAct) * (1 - pRec * 0.65);
           break;
         case 'skill_parry':
         case 'shield_guard':
           this.play('idle_combat', 0.05, 1.0);
-          proceduralDropY = -0.1;
-          proceduralLeanX = -0.06;
+          proceduralDropY = -0.08;
+          proceduralLeanX = -0.05;
           break;
         case 'skill_spin':
-          // ปิดวง: หมุน 720° ดึงศัตรูเข้ากลาง!
-          this.play('slash', 0.05, 2.2, isFresh);
+          this.play('slash', 0.05, 2.1, isFresh);
           proceduralTwist = (pAct + pRec * 0.5) * Math.PI * 4;
           break;
         case 'rail_shot':
         case 'rail_pierce':
-          // ยืนหันข้าง ประคองราง แรงถีบส่งถึงไหล่ขวา!
-          this.play('punch_r', 0.06, atk.phase === 'windup' ? 0.35 : 1.9, isFresh);
-          proceduralTwist = -0.45 + (atk.phase === 'active' ? -0.18 * pAct : 0);
-          proceduralLeanX = atk.phase === 'active' ? -0.14 * (1 - pRec) : 0.05;
+          this.play('cast', 0.06, atk.phase === 'windup' ? 0.45 : 1.8, isFresh);
+          proceduralTwist = -0.35 + (atk.phase === 'active' ? -0.14 * pAct : 0);
+          proceduralLeanX = atk.phase === 'active' ? -0.1 * (1 - pRec) : 0.04;
           break;
         case 'shield_bash':
           this.play('punch_l', 0.05, 1.9, isFresh);
-          proceduralLeanX = 0.24 * (1 - pRec);
-          proceduralTwist = 0.35 * (1 - pRec);
+          proceduralLeanX = 0.18 * (1 - pRec);
           break;
         case 'shield_slam':
-          this.play('slash', 0.06, atk.phase === 'windup' ? 0.6 : 2.3, isFresh);
-          proceduralDropY = atk.phase === 'active' ? -0.22 : -0.08 * pWind;
-          proceduralLeanX = 0.26 * (1 - pRec);
+          this.play('slash', 0.06, atk.phase === 'windup' ? 0.7 : 2.1, isFresh);
+          proceduralDropY = atk.phase === 'active' ? -0.14 : -0.05 * pWind;
           break;
         case 'fork_pulse':
         case 'fork_cast':
           this.play('cast', 0.06, 1.6, isFresh);
-          proceduralLeanX = 0.08 * (1 - pRec);
+          proceduralLeanX = 0.06 * (1 - pRec);
           break;
       }
     } else {
       this.lastAttackId = '';
       const speed = Math.hypot(player.vx, player.vz);
       if (speed > 2.6) {
-        this.play('run', 0.11, Math.max(0.75, speed / 3.9));
-        proceduralLeanX = 0.1;
+        this.play('run', 0.12, Math.max(0.85, speed / 4.2));
+        proceduralLeanX = 0.06;
       } else if (speed > 0.25) {
-        this.play('walk', 0.12, Math.max(0.65, speed / 2.2));
-        proceduralLeanX = 0.04;
+        this.play('walk', 0.14, Math.max(0.75, speed / 2.2));
+        proceduralLeanX = 0.03;
       } else {
-        this.play('idle_combat', 0.16, 0.95);
-        // ยืนหันข้างเล็กน้อยเมื่อถือเครื่องยิงหมุดแม่เหล็ก!
-        if (player.weaponKind === 'railgun') proceduralTwist = -0.35;
+        this.play(this.activeGender === 'female' ? 'idle_f' : 'idle_combat', 0.18, 0.95);
+        if (player.weaponKind === 'railgun') proceduralTwist = -0.25;
       }
     }
 
@@ -834,16 +1110,16 @@ export class ModularHeroRig {
     for (const snap of this.materialSnapshot) {
       if (player.hurtFlashTimer > 0) {
         snap.mat.emissive.setHex(0xe11d48);
-        snap.mat.emissiveIntensity = 0.7;
+        snap.mat.emissiveIntensity = 0.65;
       } else if (player.parryTimer > 0) {
         snap.mat.emissive.setHex(0xfacc15);
-        snap.mat.emissiveIntensity = 0.55;
+        snap.mat.emissiveIntensity = 0.5;
       } else if (player.guardTimer > 0) {
         snap.mat.emissive.setHex(0xf97316);
-        snap.mat.emissiveIntensity = 0.4;
+        snap.mat.emissiveIntensity = 0.35;
       } else if (player.dashIframeTimer > 0) {
         snap.mat.emissive.setHex(0x38bdf8);
-        snap.mat.emissiveIntensity = 0.4;
+        snap.mat.emissiveIntensity = 0.35;
       } else {
         snap.mat.emissive.copy(snap.emissive);
         snap.mat.emissiveIntensity = snap.intensity;
@@ -851,29 +1127,11 @@ export class ModularHeroRig {
     }
 
     const animDt = player.localHitstopTimer > 0 ? 0 : dt;
-    this.mixer.update(animDt);
-    if (this.torsoBone && player.attack && player.attack.phase === 'active') {
-      this.torsoBone.rotation.y += 0.12;
-    }
+    this.mixer?.update(animDt);
   }
 
   public dispose(): void {
-    this.mixer.stopAllAction();
-    this.mixer.uncacheRoot(this.modelRoot);
-    for (const sub of this.partSubtrees) {
-      sub.traverse((o) => {
-        if (o instanceof THREE.SkinnedMesh) {
-          o.skeleton?.dispose();
-          const ms = Array.isArray(o.material) ? o.material : [o.material];
-          ms.forEach((m) => m.dispose());
-        }
-      });
-    }
-    this.disposeWeaponGroup(this.weaponGroupR);
-    this.disposeWeaponGroup(this.weaponGroupL);
-    this.weaponGroupR = null;
-    this.weaponGroupL = null;
-    this.weaponLight?.dispose();
+    this.disposeBaseRig();
     this.shieldSphere.geometry.dispose();
     (this.shieldSphere.material as THREE.Material).dispose();
     this.bastionWall.geometry.dispose();
@@ -886,39 +1144,44 @@ export class ModularHeroRig {
   }
 }
 
-// ===== ตัวละคร NPC (พี่บัว / ลุงเมฆ / ฝน) =====
+// ===== ตัวละคร NPC 3D ทรงมน (พี่บัว / ลุงเมฆ / ฝน) =====
 export class NpcActor3D {
   public readonly root = new THREE.Group();
   private readonly modelRoot: THREE.Object3D;
   private readonly mixer: THREE.AnimationMixer;
 
   constructor(bundle: NfModelBundle, source: ModelPartSource, colors: { main: string; sub: string; accent: string }) {
-    this.modelRoot = SkeletonUtils.clone(bundle.templates[source]);
-    this.modelRoot.scale.setScalar(1.04);
+    // เลือกโมเดลคนจริงให้ตรงบุคลิก NPC: พี่บัว (casual->heroFemale), ฝน (punk->npcFemale), ลุงเมฆ (suit/adventurer->heroStreet มีหมวก+เคราช่าง!)
+    const isFemale = source === 'casual' || source === 'punk';
+    const template =
+      source === 'casual'
+        ? bundle.heroFemale
+        : source === 'punk'
+          ? bundle.npcFemale
+          : bundle.heroStreet;
+
+    this.modelRoot = SkeletonUtils.clone(template);
+    this.modelRoot.scale.setScalar(1.02);
     this.modelRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       obj.castShadow = true;
       obj.receiveShadow = true;
       obj.frustumCulled = false;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      const cloned = mats.map((m) => {
-        const mat = m.clone();
-        if (mat instanceof THREE.MeshStandardMaterial) {
-          if (mat.name === 'Skin') mat.color.set('#f3c9a6');
-          else if (mat.name === 'White' || mat.name === 'LightBlue') mat.color.set(colors.sub);
-          else if (mat.name === 'Tie' || mat.name === 'Red' || mat.name === 'Red_Dark') mat.color.set(colors.accent);
-          else if (mat.name !== 'Hair' && mat.name !== 'Eye' && mat.name !== 'Eyebrows') mat.color.set(colors.main);
-        }
-        return mat;
-      });
-      obj.material = Array.isArray(obj.material) ? cloned : cloned[0];
+
+      const isTop = obj.name === 'Wolf3D_Outfit_Top' || obj.name === 'Wolf3D_Avatar';
+      const isBot = obj.name === 'Wolf3D_Outfit_Bottom';
+      const tint = isTop ? colors.main : isBot ? colors.sub : undefined;
+      const weight = obj.name === 'Wolf3D_Avatar' ? 0.32 : 0.72;
+      obj.material = Array.isArray(obj.material)
+        ? obj.material.map((m) => tintSmoothMaterial(m, tint, weight))
+        : tintSmoothMaterial(obj.material, tint, weight);
     });
     this.root.add(this.modelRoot);
 
     const hips = this.modelRoot.getObjectByName('Hips');
-    const remapped = getRemappedClips(bundle, hips ? hips.position.y : 0.00894);
+    const remapped = getRemappedClips(bundle, '', hips ? hips.position.y : isFemale ? 1.037 : 1.019, true);
     this.mixer = new THREE.AnimationMixer(this.modelRoot);
-    const idle = this.mixer.clipAction(remapped.idle);
+    const idle = this.mixer.clipAction(isFemale ? remapped.idle_f : remapped.idle);
     idle.setLoop(THREE.LoopRepeat, Infinity);
     idle.play();
   }
@@ -928,7 +1191,7 @@ export class NpcActor3D {
   }
 }
 
-// ===== ศัตรูทั้งหมด (Phase 1 + ท่าเรือ Phase 2) =====
+// ===== ศัตรูและบอส 3D ทรงมนทั้งหมด (ไม่มีกล่องเลย!) =====
 export class EnemyActor3D {
   public readonly root = new THREE.Group();
   public readonly bodyPivot = new THREE.Group();
@@ -995,7 +1258,7 @@ export class EnemyActor3D {
     const spMat = new THREE.SpriteMaterial({ map: this.hpTex, transparent: true, depthTest: false });
     this.hpSprite = new THREE.Sprite(spMat);
     this.hpSprite.scale.set(isBoss ? 3.2 : 1.9, isBoss ? 0.62 : 0.42, 1);
-    this.hpSprite.position.set(0, isBoss ? 3.35 : enemy.archetype === 'boss_speaker' ? 3.2 : 2.35, 0);
+    this.hpSprite.position.set(0, isBoss ? 3.2 : enemy.archetype === 'boss_speaker' ? 3.2 : 2.3, 0);
     this.root.add(this.hpSprite);
   }
 
@@ -1013,7 +1276,7 @@ export class EnemyActor3D {
 
   private buildTrainingDummy(): void {
     const base = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.5, 0.16, 14),
+      new THREE.CylinderGeometry(0.42, 0.5, 0.16, 16),
       new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.5 })
     );
     base.position.y = 0.08;
@@ -1021,7 +1284,7 @@ export class EnemyActor3D {
     this.bodyPivot.add(base);
 
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.09, 1.55, 10),
+      new THREE.CylinderGeometry(0.08, 0.09, 1.55, 12),
       new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.4 })
     );
     pole.position.y = 0.85;
@@ -1029,25 +1292,25 @@ export class EnemyActor3D {
     this.bodyPivot.add(pole);
 
     const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.28, 0.92, 12),
-      new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 })
+      new THREE.CapsuleGeometry(0.28, 0.58, 10, 16),
+      new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.82 })
     );
     pad.position.y = 1.25;
     pad.castShadow = true;
     this.bodyPivot.add(pad);
 
     const tapeBand = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.335, 0.335, 0.14, 12),
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 0.25, roughness: 0.5 })
+      new THREE.CylinderGeometry(0.295, 0.295, 0.14, 16),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 0.28, roughness: 0.5 })
     );
     tapeBand.position.y = 1.28;
     this.bodyPivot.add(tapeBand);
 
     const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 12, 10),
-      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 })
+      new THREE.SphereGeometry(0.21, 14, 12),
+      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.82 })
     );
-    head.position.y = 1.85;
+    head.position.y = 1.88;
     head.castShadow = true;
     this.bodyPivot.add(head);
 
@@ -1056,27 +1319,28 @@ export class EnemyActor3D {
 
   private buildBossSpeaker(): void {
     const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.14, 2.5, 10),
-      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.45 })
+      new THREE.CylinderGeometry(0.1, 0.14, 2.5, 12),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.72, roughness: 0.42 })
     );
     pole.position.y = 1.25;
     pole.castShadow = true;
     this.bodyPivot.add(pole);
 
-    const box = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 0.52, 0.58),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.4 })
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.32, 0.56, 16),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.55, roughness: 0.38 })
     );
-    box.position.y = 2.45;
-    box.castShadow = true;
-    this.bodyPivot.add(box);
+    body.rotation.x = Math.PI * 0.5;
+    body.position.y = 2.45;
+    body.castShadow = true;
+    this.bodyPivot.add(body);
 
     const horn = new THREE.Mesh(
-      new THREE.ConeGeometry(0.34, 0.48, 12, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, emissive: 0xe11d48, emissiveIntensity: 0.35, side: THREE.DoubleSide, metalness: 0.7 })
+      new THREE.ConeGeometry(0.36, 0.48, 16, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, emissive: 0xe11d48, emissiveIntensity: 0.4, side: THREE.DoubleSide, metalness: 0.72 })
     );
     horn.rotation.x = Math.PI * 0.5;
-    horn.position.set(0, 2.45, 0.42);
+    horn.position.set(0, 2.45, 0.44);
     this.bodyPivot.add(horn);
 
     const ringGeo = new THREE.RingGeometry(0.85, 1.05, 24);
@@ -1092,26 +1356,30 @@ export class EnemyActor3D {
   }
 
   private buildHumanoidEnemy(bundle: NfModelBundle, archetype: EnemyArchetype): void {
-    const source: ModelPartSource =
-      archetype === 'courier' || archetype === 'pier_smuggler'
-        ? 'punk'
-        : archetype === 'welder' || archetype === 'pier_crane_boss'
-          ? 'swat'
-          : archetype === 'announcer'
-            ? 'casual'
-            : 'adventurer';
+    const isTactical = archetype === 'welder' || archetype === 'boss_stationmaster' || archetype === 'pier_crane_boss';
+    const isFemaleRpm = archetype === 'announcer';
+
+    const template = isTactical
+      ? bundle.enemyTactical
+      : isFemaleRpm
+        ? bundle.npcFemale
+        : bundle.npcMale;
 
     const scale =
       archetype === 'boss_stationmaster'
-        ? 1.52
+        ? 1.42
         : archetype === 'pier_crane_boss'
-          ? 1.44
+          ? 1.36
           : archetype === 'welder'
-            ? 1.15
+            ? 1.12
             : 1.02;
 
-    this.modelRoot = SkeletonUtils.clone(bundle.templates[source]);
+    this.modelRoot = SkeletonUtils.clone(template);
     this.modelRoot.scale.setScalar(scale);
+    // โมเดล Soldier (enemy_tactical.glb) หันหน้าไปทาง -Z จึงหมุน 180° ให้หัน +Z ตรงกับตัวละครอื่นทุกตัว
+    if (isTactical) {
+      this.modelRoot.rotation.y = Math.PI;
+    }
 
     this.modelRoot.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -1122,32 +1390,47 @@ export class EnemyActor3D {
       const cloned = mats.map((m) => {
         const mat = m.clone();
         if (mat instanceof THREE.MeshStandardMaterial) {
+          const isVisor = mat.name.toLowerCase().includes('visor');
           if (archetype === 'boss_stationmaster') {
-            mat.color.set(mat.name === 'Gold' ? '#facc15' : '#12151f');
-            mat.roughness = 0.35;
-            mat.metalness = 0.28;
+            if (isVisor) {
+              mat.color.set('#f43f5e');
+              mat.emissive.setHex(0xf43f5e);
+              mat.emissiveIntensity = 1.6;
+            } else {
+              mat.color.set('#382433');
+              mat.emissive.setHex(0x4c0519);
+              mat.emissiveIntensity = 0.25;
+            }
           } else if (archetype === 'pier_crane_boss') {
-            mat.color.set(mat.name === 'Visor' ? '#4ade80' : '#7c2d12');
-            if (mat.name === 'Visor') {
+            if (isVisor) {
+              mat.color.set('#4ade80');
               mat.emissive.setHex(0x4ade80);
-              mat.emissiveIntensity = 1.1;
+              mat.emissiveIntensity = 1.5;
+            } else {
+              mat.color.set('#9a3412');
+              mat.emissive.setHex(0x431407);
+              mat.emissiveIntensity = 0.2;
+            }
+          } else if (archetype === 'welder') {
+            if (isVisor) {
+              mat.color.set('#f59e0b');
+              mat.emissive.setHex(0xf59e0b);
+              mat.emissiveIntensity = 1.3;
+            } else {
+              mat.color.set('#475569');
             }
           } else if (archetype === 'pier_smuggler') {
-            mat.color.set(mat.name === 'Red' || mat.name === 'Red_Dark' ? '#0ea5e9' : '#162130');
-          } else if (archetype === 'welder') {
-            mat.color.set(mat.name === 'Visor' ? '#f59e0b' : '#232833');
-            if (mat.name === 'Visor') {
-              mat.emissive.setHex(0xf59e0b);
-              mat.emissiveIntensity = 0.9;
-            }
+            mat.color.set('#38bdf8').lerp(new THREE.Color('#1e293b'), 0.6);
+            mat.emissive.setHex(0x0c4a6e);
+            mat.emissiveIntensity = 0.22;
           } else if (archetype === 'courier') {
-            mat.color.set(mat.name === 'Red' || mat.name === 'Red_Dark' ? '#f97316' : '#1b202e');
+            mat.color.set('#fb923c').lerp(new THREE.Color('#1e293b'), 0.55);
+            mat.emissive.setHex(0x431407);
+            mat.emissiveIntensity = 0.18;
           } else if (archetype === 'announcer') {
-            mat.color.set(mat.name === 'Purple' || mat.name === 'LightBlue' ? '#38bdf8' : '#1e2436');
-            if (mat.name === 'LightBlue') {
-              mat.emissive.setHex(0x38bdf8);
-              mat.emissiveIntensity = 0.65;
-            }
+            mat.color.set('#38bdf8').lerp(new THREE.Color('#1e293b'), 0.5);
+            mat.emissive.setHex(0x075985);
+            mat.emissiveIntensity = 0.25;
           }
         }
         return mat;
@@ -1156,52 +1439,76 @@ export class EnemyActor3D {
     });
 
     this.bodyPivot.add(this.modelRoot);
-
-    const hips = this.modelRoot.getObjectByName('Hips');
-    const remapped = getRemappedClips(bundle, hips ? hips.position.y : 0.00894);
     this.mixer = new THREE.AnimationMixer(this.modelRoot);
-    (Object.keys(remapped) as NfAnimKey[]).forEach((k) => {
-      const act = this.mixer!.clipAction(remapped[k]);
-      if (k === 'idle' || k === 'idle_combat' || k === 'walk' || k === 'run') {
-        act.setLoop(THREE.LoopRepeat, Infinity);
-      } else {
-        act.setLoop(THREE.LoopOnce, 1);
-        act.clampWhenFinished = true;
-      }
-      this.actions[k] = act;
-    });
+
+    if (isTactical) {
+      // ใช้คลิปเนทีฟของ Soldier สำหรับ Idle/Walk/Run และคลิป Mixamo แบบ Rotation-only (GLTFLoader ตัด ':' เป็น 'mixamorigHips')
+      const remapped = getRemappedClips(bundle, 'mixamorig', 106, false);
+      const mapClips: Record<NfAnimKey, THREE.AnimationClip> = {
+        ...remapped,
+        idle: bundle.tacticalNativeClips.idle,
+        idle_combat: bundle.tacticalNativeClips.idle,
+        walk: bundle.tacticalNativeClips.walk,
+        run: bundle.tacticalNativeClips.run
+      };
+      (Object.keys(mapClips) as NfAnimKey[]).forEach((k) => {
+        const act = this.mixer!.clipAction(mapClips[k]);
+        if (k === 'idle' || k === 'idle_combat' || k === 'walk' || k === 'run') {
+          act.setLoop(THREE.LoopRepeat, Infinity);
+        } else {
+          act.setLoop(THREE.LoopOnce, 1);
+          act.clampWhenFinished = true;
+        }
+        this.actions[k] = act;
+      });
+    } else {
+      const hips = this.modelRoot.getObjectByName('Hips');
+      const remapped = getRemappedClips(bundle, '', hips ? hips.position.y : isFemaleRpm ? 1.037 : 1.019, true);
+      (Object.keys(remapped) as NfAnimKey[]).forEach((k) => {
+        const act = this.mixer!.clipAction(remapped[k]);
+        if (k === 'idle' || k === 'idle_f' || k === 'idle_combat' || k === 'walk' || k === 'run') {
+          act.setLoop(THREE.LoopRepeat, Infinity);
+        } else {
+          act.setLoop(THREE.LoopOnce, 1);
+          act.clampWhenFinished = true;
+        }
+        this.actions[k] = act;
+      });
+    }
     this.actions.idle?.play();
 
-    const handL = this.modelRoot.getObjectByName('HandL');
-    const handR = this.modelRoot.getObjectByName('HandR');
-    const head = this.modelRoot.getObjectByName('Head');
+    // อุปกรณ์ประจำตัวศัตรู (ปรับสเกลตามกระดูก Soldier=cm 100x กับ RPM=meter 1x)
+    const handL = findMixamoBone(this.modelRoot, 'LeftHand');
+    const handR = findMixamoBone(this.modelRoot, 'RightHand');
+    const head = findMixamoBone(this.modelRoot, 'Head');
+    const u = isTactical ? 100 : 1;
 
     if (archetype === 'welder' && handL) {
       const shield = new THREE.Mesh(
-        new THREE.BoxGeometry(0.0072, 0.0095, 0.0009),
-        new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.85, roughness: 0.35 })
+        new THREE.CylinderGeometry(0.42 * u, 0.42 * u, 0.05 * u, 16),
+        new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.85, roughness: 0.3 })
       );
-      shield.position.set(0.001, 0.001, 0.0028);
+      shield.rotation.z = Math.PI * 0.5;
+      shield.position.set(0.12 * u, 0.08 * u, 0.14 * u);
       handL.add(shield);
     }
 
     if (archetype === 'pier_crane_boss' && handR) {
-      // ตะขอเครนเหล็กขนาดใหญ่ + ไฟเตือนสีส้มบนหมวกนิรภัย
       const hook = new THREE.Mesh(
-        new THREE.TorusGeometry(0.0026, 0.0005, 6, 14, Math.PI * 1.4),
-        new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.6, metalness: 0.8 })
+        new THREE.TorusGeometry(0.28 * u, 0.055 * u, 10, 18, Math.PI * 1.4),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.7, metalness: 0.82 })
       );
-      hook.position.set(0, 0.0038, 0.0018);
+      hook.position.set(0, 0.34 * u, 0.12 * u);
       handR.add(hook);
     }
 
     if (archetype === 'announcer' && handR) {
       const mega = new THREE.Mesh(
-        new THREE.ConeGeometry(0.0022, 0.0044, 10),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.7 })
+        new THREE.ConeGeometry(0.18 * u, 0.36 * u, 14),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.85 })
       );
       mega.rotation.x = Math.PI * 0.5;
-      mega.position.set(0, 0.001, 0.0025);
+      mega.position.set(0, 0.08 * u, 0.22 * u);
       handR.add(mega);
     }
 
@@ -1229,33 +1536,33 @@ export class EnemyActor3D {
 
         const dialTex = new THREE.CanvasTexture(dialCanvas);
         const dialMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.0024, 0.0024, 0.0008, 20),
+          new THREE.CylinderGeometry(0.145 * u, 0.145 * u, 0.04 * u, 24),
           new THREE.MeshBasicMaterial({ map: dialTex })
         );
         dialMesh.rotation.x = Math.PI * 0.5;
-        dialMesh.position.set(0, 0.0018, 0.0018);
+        dialMesh.position.set(0, 0.1 * u, 0.135 * u);
         head.add(dialMesh);
       }
 
       if (handR) {
         const lantern = new THREE.Group();
         const capMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.3 });
-        const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.0011, 0.0014, 0.0005, 8), capMat);
-        capTop.position.set(0, 0.0033, 0.0014);
+        const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.1 * u, 0.13 * u, 0.05 * u, 12), capMat);
+        capTop.position.set(0, 0.32 * u, 0.12 * u);
         lantern.add(capTop);
-        const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.0013, 0.0012, 0.0005, 8), capMat);
-        capBot.position.set(0, 0.001, 0.0014);
+        const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * u, 0.1 * u, 0.05 * u, 12), capMat);
+        capBot.position.set(0, 0.08 * u, 0.12 * u);
         lantern.add(capBot);
 
         const cage = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.001, 0.001, 0.002, 8),
+          new THREE.CylinderGeometry(0.095 * u, 0.095 * u, 0.2 * u, 12),
           new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xf43f5e, emissiveIntensity: 2.0, roughness: 0.15 })
         );
-        cage.position.set(0, 0.0021, 0.0014);
+        cage.position.set(0, 0.2 * u, 0.12 * u);
         lantern.add(cage);
 
         this.lanternLight = new THREE.PointLight(0xf43f5e, 3.0, 8.5);
-        this.lanternLight.position.set(0, 0.0022, 0.0025);
+        this.lanternLight.position.set(0, 0.2 * u, 0.25 * u);
         lantern.add(this.lanternLight);
         handR.add(lantern);
       }
@@ -1279,7 +1586,7 @@ export class EnemyActor3D {
   }
 
   private redrawHp(enemy: EnemyState): void {
-    const key = `${Math.ceil(enemy.hp)}:${enemy.shieldBuff}:${enemy.bossPhase}:${enemy.aiPhase === 'recover' ? 1 : 0}:${enemy.tauntTimer > 0 ? 1 : 0}:${enemy.slowTimer > 0 ? 1 : 0}`;
+    const key = `${Math.ceil(enemy.hp)}/${enemy.maxHp}|${Math.ceil(enemy.shieldBuff)}|${enemy.bossPhase}|${enemy.aiPhase}|${enemy.tauntTimer > 0 ? 1 : 0}|${enemy.slowTimer > 0 ? 1 : 0}|${enemy.weakenTimer > 0 ? 1 : 0}`;
     if (key === this.lastHpKey) return;
     this.lastHpKey = key;
 
@@ -1289,10 +1596,10 @@ export class EnemyActor3D {
     ctx.clearRect(0, 0, w, h);
 
     if (enemy.archetype === 'dummy') {
-      ctx.font = '700 20px "Kanit", sans-serif';
+      ctx.font = '700 18px "Kanit", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillStyle = '#facc15';
-      ctx.fillText('หุ่นซ้อม [F คืนแต้ม]', w / 2, 32);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText('หุ่นซ้อม [F คืนแต้มฟรี]', w / 2, 26);
       this.hpTex.needsUpdate = true;
       return;
     }
@@ -1356,17 +1663,17 @@ export class EnemyActor3D {
       if (enemy.aiPhase === 'stagger') {
         this.playAnim('hit', 0.06, 0.8);
       } else if (enemy.aiPhase === 'windup') {
-        if (this.archetype === 'courier') this.playAnim('roll', 0.08, 0.35);
+        if (this.archetype === 'courier') this.playAnim('roll', 0.08, 0.45);
         else if (this.archetype === 'announcer') this.playAnim('cast', 0.08, 0.65);
-        else this.playAnim('slash', 0.1, 0.38);
+        else this.playAnim('slash', 0.1, 0.42);
       } else if (enemy.aiPhase === 'attack') {
-        this.playAnim('run', 0.05, 2.2);
+        this.playAnim('run', 0.05, 2.0);
       } else if (enemy.aiPhase === 'recover') {
         this.playAnim('idle', 0.12, 0.7);
       } else if (speed > 2.2) {
-        this.playAnim('run', 0.12, Math.max(0.75, speed / 3.8));
+        this.playAnim('run', 0.12, Math.max(0.8, speed / 3.8));
       } else if (speed > 0.2) {
-        this.playAnim('walk', 0.12, Math.max(0.65, speed / 2.0));
+        this.playAnim('walk', 0.12, Math.max(0.7, speed / 2.0));
       } else {
         this.playAnim(this.archetype === 'boss_stationmaster' || this.archetype === 'pier_crane_boss' ? 'idle_combat' : 'idle', 0.16, 0.9);
       }
@@ -1376,7 +1683,7 @@ export class EnemyActor3D {
     for (const snap of this.materials) {
       if (enemy.hitFlashTimer > 0) {
         snap.mat.emissive.setHex(0xffffff);
-        snap.mat.emissiveIntensity = 0.75;
+        snap.mat.emissiveIntensity = 0.72;
       } else if (enemy.aiPhase === 'windup') {
         snap.mat.emissive.setHex(this.archetype === 'announcer' ? 0x38bdf8 : 0xf43f5e);
         snap.mat.emissiveIntensity = 0.35;
@@ -1388,7 +1695,7 @@ export class EnemyActor3D {
         snap.mat.emissiveIntensity = 0.28;
       } else if (enemy.aiPhase === 'recover' && (this.archetype === 'boss_stationmaster' || this.archetype === 'pier_crane_boss')) {
         snap.mat.emissive.setHex(0xfacc15);
-        snap.mat.emissiveIntensity = 0.28;
+        snap.mat.emissiveIntensity = 0.16;
       } else {
         snap.mat.emissive.copy(snap.emissive);
         snap.mat.emissiveIntensity = snap.intensity;
@@ -1400,34 +1707,97 @@ export class EnemyActor3D {
 }
 
 export async function loadNfModelBundle(): Promise<NfModelBundle> {
-  const loader = new GLTFLoader();
-  const load = (url: string): Promise<GLTF> =>
-    new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject));
+  const gltfLoader = new GLTFLoader();
+  const fbxLoader = new FBXLoader();
 
-  const [suit, casual, punk, swat, adventurer, anims] = await Promise.all([
-    load('./assets/models/hero_suit.glb'),
-    load('./assets/models/enemy_striker.glb'),
-    load('./assets/models/enemy_brawler.glb'),
-    load('./assets/models/enemy_bruiser.glb'),
-    load('./assets/models/enemy_boss.glb'),
-    load('./assets/models/anims_humanoid.glb')
+  const loadGlb = (url: string): Promise<GLTF> =>
+    new Promise((resolve, reject) => gltfLoader.load(url, resolve, undefined, reject));
+  const loadFbx = (url: string): Promise<THREE.Group> =>
+    new Promise((resolve, reject) => fbxLoader.load(url, resolve, undefined, reject));
+
+  const [
+    heroMaleG,
+    heroFemaleG,
+    heroStreetG,
+    npcMaleG,
+    npcFemaleG,
+    tacticalG,
+    idleG,
+    idleFG,
+    walkG,
+    runG,
+    jumpG,
+    slashFbx,
+    crouchSlashFbx,
+    kickFbx,
+    jumpHitFbx
+  ] = await Promise.all([
+    loadGlb('./assets/models/hero_male.glb'),
+    loadGlb('./assets/models/hero_female.glb'),
+    loadGlb('./assets/models/hero_street.glb'),
+    loadGlb('./assets/models/npc_male.glb'),
+    loadGlb('./assets/models/npc_female.glb'),
+    loadGlb('./assets/models/enemy_tactical.glb'),
+    loadGlb('./assets/models/anim_idle.glb'),
+    loadGlb('./assets/models/anim_f_idle.glb'),
+    loadGlb('./assets/models/anim_walk.glb'),
+    loadGlb('./assets/models/anim_run.glb'),
+    loadGlb('./assets/models/anim_jump.glb'),
+    loadFbx('./assets/models/anim_slash.fbx'),
+    loadFbx('./assets/models/anim_crouchslash.fbx'),
+    loadFbx('./assets/models/anim_kick.fbx'),
+    loadFbx('./assets/models/anim_jumphit.fbx')
   ]);
 
-  const clips = {} as Record<NfAnimKey, THREE.AnimationClip>;
-  (Object.keys(RAW_ANIM_MAP) as NfAnimKey[]).forEach((k) => {
-    clips[k] = findClip(anims.animations, RAW_ANIM_MAP[k]);
-  });
+  const pickClip = (arr: THREE.AnimationClip[], nameHint?: string): THREE.AnimationClip => {
+    if (nameHint) {
+      const found = arr.find((c) => c.name.toLowerCase().includes(nameHint.toLowerCase()));
+      if (found) return found;
+    }
+    return arr[0];
+  };
+
+  const idleClip = pickClip(idleG.animations);
+  const idleFClip = pickClip(idleFG.animations);
+  const walkClip = pickClip(walkG.animations);
+  const runClip = pickClip(runG.animations);
+  const jumpClip = pickClip(jumpG.animations);
+  const slashClip = pickClip(slashFbx.animations);
+  const crouchSlashClip = pickClip(crouchSlashFbx.animations);
+  const kickClip = pickClip(kickFbx.animations);
+  const jumpHitClip = pickClip(jumpHitFbx.animations);
+
+  const rawClips: Record<NfAnimKey, THREE.AnimationClip> = {
+    idle_combat: idleClip,
+    idle: idleClip,
+    idle_f: idleFClip,
+    walk: walkClip,
+    run: runClip,
+    slash: slashClip,
+    punch_l: crouchSlashClip,
+    punch_r: slashClip,
+    kick_r: kickClip,
+    roll: jumpClip,
+    hit: jumpHitClip,
+    death: crouchSlashClip,
+    cast: jumpHitClip
+  };
+
+  const tacticalNativeClips = {
+    idle: pickClip(tacticalG.animations, 'idle'),
+    walk: pickClip(tacticalG.animations, 'walk'),
+    run: pickClip(tacticalG.animations, 'run')
+  };
 
   return {
-    templates: {
-      suit: suit.scene,
-      casual: casual.scene,
-      punk: punk.scene,
-      swat: swat.scene,
-      adventurer: adventurer.scene
-    },
-    clips,
-    srcStandY: extractStandingBodyY(clips.idle),
+    heroMale: heroMaleG.scene,
+    heroFemale: heroFemaleG.scene,
+    heroStreet: heroStreetG.scene,
+    npcMale: npcMaleG.scene,
+    npcFemale: npcFemaleG.scene,
+    enemyTactical: tacticalG.scene,
+    tacticalNativeClips,
+    rawClips,
     remappedCache: new Map()
   };
 }

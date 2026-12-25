@@ -37,10 +37,10 @@ export interface PanelCallbacks {
 }
 
 const HAIR_OPTIONS: ReadonlyArray<{ id: ModelPartSource; label: string }> = [
-  { id: 'suit', label: 'รองทรงวิทยาลัย' },
-  { id: 'casual', label: 'ผมประบ่าลำลอง' },
-  { id: 'punk', label: 'ผมตั้งสายลุย' },
-  { id: 'adventurer', label: 'ผมยาวรวบ' }
+  { id: 'suit', label: 'ชาย · รองทรงวิทยาลัย' },
+  { id: 'casual', label: 'หญิง · ผมยาวลำลอง' },
+  { id: 'punk', label: 'ชาย · หมวกสตรีท' },
+  { id: 'adventurer', label: 'ชาย · กระบังคลื่นวิทยุ' }
 ];
 
 const HAIR_COLORS = ['#1c1826', '#3b2416', '#5a2a27', '#1e3a5f', '#78350f', '#cbd5e1'];
