@@ -56,6 +56,17 @@ export interface DeckState {
 
 export type PlayerAnimState = 'idle' | 'run' | 'attack' | 'dash' | 'hurt';
 
+export type PlayerActionAnimKind =
+  | 'none'
+  | 'slash1'
+  | 'slash2'
+  | 'slash3'
+  | 'cyclone'
+  | 'cast'
+  | 'pierce'
+  | 'guard'
+  | 'cleave';
+
 export interface PlayerState {
   x: number;
   y: number;
@@ -82,6 +93,10 @@ export interface PlayerState {
   comboResetTimer: number;
   attackCooldown: number;
   attackAnimTimer: number;
+  attackAnimDuration: number;
+  actionAnimKind: PlayerActionAnimKind;
+  actionAnimTimer: number;
+  actionAnimDuration: number;
   hasteTimer: number;
   hitFlashTimer: number;
   animState: PlayerAnimState;
@@ -91,6 +106,7 @@ export interface PlayerState {
 }
 
 export type EnemyKind = 'brawler' | 'bruiser' | 'striker' | 'boss';
+export type EnemyStrikeKind = 'punch' | 'slam' | 'dash' | 'roar';
 
 export interface EnemyState {
   id: string;
@@ -110,6 +126,10 @@ export interface EnemyState {
   damage: number;
   attackCooldown: number;
   windupTimer: number;
+  windupDuration: number;
+  strikeAnimTimer: number;
+  strikeAnimDuration: number;
+  strikeKind: EnemyStrikeKind;
   dashTimer: number;
   dashDirX: number;
   dashDirY: number;

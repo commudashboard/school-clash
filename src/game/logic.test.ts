@@ -50,6 +50,10 @@ function makeDummyEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
     damage: 12,
     attackCooldown: 1.5,
     windupTimer: 0,
+    windupDuration: 0.35,
+    strikeAnimTimer: 0,
+    strikeAnimDuration: 0.25,
+    strikeKind: 'punch',
     dashTimer: 0,
     dashDirX: 0,
     dashDirY: 0,
@@ -455,5 +459,61 @@ describe('RAN Academy: Overdrive — Pure Deterministic Engine', () => {
     state.enemies = [];
     stepGame(state, idle, 1 / 60);
     expect(state.phase).toBe('victory');
+  });
+
+  it('ส่งสถานะแอนิเมชันต่อสู้ครบทุกท่า (คอมโบ 1-2-3, การ์ดสกิลหมุน/ร่าย และท่าฟาดของศัตรูหลังง้าง)', () => {
+    const state = createCombatState(808);
+    state.player.x = 500;
+    state.player.y = 380;
+    state.player.sp = 6;
+    state.deck.hand = [
+      { uid: 'a1', defId: 'crimson_cyclone', upgraded: false },
+      { uid: 'a2', defId: 'chain_volt', upgraded: false },
+      { uid: 'a3', defId: 'iron_counter', upgraded: false },
+      { uid: 'a4', defId: 'phantom_piercer', upgraded: false }
+    ];
+
+    const bruiser = makeDummyEnemy({
+      id: 'anim-br',
+      kind: 'bruiser',
+      x: 560,
+      y: 380,
+      hp: 200,
+      maxHp: 200,
+      attackCooldown: 0
+    });
+    state.enemies = [bruiser];
+
+    // ฟันคอมโบ 1 → ต้องได้ actionAnimKind = 'slash1' และ attackAnimDuration >= 0.24
+    const inp = createEmptyInput();
+    inp.aimX = 620;
+    inp.aimY = 380;
+    inp.attackJustPressed = true;
+    stepGame(state, inp, 1 / 60);
+    expect(state.player.actionAnimKind).toBe('slash1');
+    expect(state.player.attackAnimDuration).toBeGreaterThanOrEqual(0.24);
+    expect(state.player.actionAnimTimer).toBeGreaterThan(0.2);
+
+    // ใช้การ์ดพายุฟันกวาด → actionAnimKind = 'cyclone'
+    expect(playCardSlot(state, 0)).toBe(true);
+    expect(state.player.actionAnimKind).toBe('cyclone');
+    expect(state.player.actionAnimTimer).toBeGreaterThan(0.25);
+
+    // ใช้การ์ดฟ้าผ่าลูกโซ่ → actionAnimKind = 'cast'
+    expect(playCardSlot(state, 1)).toBe(true);
+    expect(state.player.actionAnimKind).toBe('cast');
+
+    // รีเซ็ตสตันและระยะ Bruiser เพื่อทดสอบจังหวะง้าง 0.85 วิ → ฟาดลงพื้น ('slam')
+    bruiser.stunTimer = 0;
+    bruiser.knockVx = 0;
+    bruiser.knockVy = 0;
+    bruiser.x = 560;
+    bruiser.y = 380;
+    bruiser.attackCooldown = 0;
+    state.hitstopTimer = 0;
+    const idle = createEmptyInput();
+    for (let i = 0; i < 55; i++) stepGame(state, idle, 1 / 60);
+    expect(bruiser.strikeKind).toBe('slam');
+    expect(bruiser.strikeAnimTimer).toBeGreaterThan(0);
   });
 });

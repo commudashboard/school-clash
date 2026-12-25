@@ -132,6 +132,47 @@ export class VfxLayer {
     this.projectileG.clear();
   }
 
+  public spawnFootDust(x: number, y: number, color = 0x94a3b8): void {
+    for (let i = 0; i < 3; i++) {
+      const g = new Graphics();
+      const r = 3 + this.rand() * 3.5;
+      g.circle(0, 0, r).fill({ color, alpha: 0.45 });
+      g.position.set(x + (this.rand() - 0.5) * 14, y + (this.rand() - 0.5) * 4);
+      this.groundContainer.addChild(g);
+      const maxLife = 0.24 + this.rand() * 0.14;
+      this.particles.push({
+        g,
+        x: g.x,
+        y: g.y,
+        vx: (this.rand() - 0.5) * 38,
+        vy: -16 - this.rand() * 18,
+        gravity: 30,
+        life: maxLife,
+        maxLife,
+        rotSpeed: 0
+      });
+    }
+  }
+
+  public spawnDashSilhouette(x: number, y: number, facing: 1 | -1, color = 0xf43f5e): void {
+    const g = new Graphics();
+    // เงาร่างพุ่งตัวต่ำสไตล์อนิเมะ + เส้นความเร็วลากยาว
+    g.poly([
+      -18 * facing, -10,
+      -8 * facing, -54,
+      14 * facing, -72,
+      24 * facing, -62,
+      10 * facing, -36,
+      20 * facing, -6
+    ]).fill({ color, alpha: 0.42 });
+    g.moveTo(-42 * facing, -46).lineTo(14 * facing, -46).stroke({ width: 3, color, alpha: 0.65 });
+    g.moveTo(-34 * facing, -28).lineTo(12 * facing, -28).stroke({ width: 2, color: 0xffffff, alpha: 0.55 });
+    g.position.set(x, y);
+    g.blendMode = 'add';
+    this.worldContainer.addChild(g);
+    this.lines.push({ g, life: 0.24, maxLife: 0.24 });
+  }
+
   public spawnAfterimage(texture: Texture, x: number, y: number, scaleX: number, scaleY: number, tint = 0xf43f5e): void {
     const sp = new Sprite(texture);
     sp.anchor.set(0.5, 0.9);
@@ -149,24 +190,20 @@ export class VfxLayer {
     this.flashAlpha = Math.max(this.flashAlpha, alpha);
   }
 
-  public handleEvent(ev: GameEvent, heroTexture?: Texture, heroScale = 0.84): void {
+  public handleEvent(ev: GameEvent): void {
     switch (ev.type) {
       case 'slash':
         this.spawnSlashArc(ev.x, ev.y - 34, ev.angle, ev.step, ev.range, ev.arcDeg);
         break;
       case 'dash':
-        if (heroTexture) {
-          for (let i = 0; i < 4; i++) {
-            const offset = i * 26;
-            this.spawnAfterimage(
-              heroTexture,
-              ev.x - ev.dirX * offset * 0.45,
-              ev.y - ev.dirY * offset * 0.45,
-              (ev.dirX >= 0 ? 1 : -1) * heroScale,
-              heroScale,
-              ev.isPiercer ? 0xc084fc : 0xf43f5e
-            );
-          }
+        for (let i = 0; i < 4; i++) {
+          const offset = i * 26;
+          this.spawnDashSilhouette(
+            ev.x - ev.dirX * offset * 0.55,
+            ev.y - ev.dirY * offset * 0.55,
+            ev.dirX >= 0 ? 1 : -1,
+            ev.isPiercer ? 0xc084fc : 0xf43f5e
+          );
         }
         this.spawnBurst(ev.x, ev.y - 26, 8, ev.isPiercer ? 0xc084fc : 0xf43f5e, 150);
         break;

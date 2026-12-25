@@ -16,6 +16,7 @@ import type {
   EnemyState,
   GameState,
   InputState,
+  PlayerActionAnimKind,
   PlayerState,
   RunNode,
   TelegraphZone
@@ -207,6 +208,10 @@ function createInitialPlayer(): PlayerState {
     comboResetTimer: 0,
     attackCooldown: 0,
     attackAnimTimer: 0,
+    attackAnimDuration: 0.26,
+    actionAnimKind: 'none',
+    actionAnimTimer: 0,
+    actionAnimDuration: 0.26,
     hasteTimer: 0,
     hitFlashTimer: 0,
     animState: 'idle',
@@ -269,6 +274,10 @@ function createEnemy(state: GameState, kind: EnemyKind, x: number, y: number): E
       damage: 12,
       attackCooldown: randRange(state, 0.35, 0.9),
       windupTimer: 0,
+      windupDuration: 0.35,
+      strikeAnimTimer: 0,
+      strikeAnimDuration: 0.28,
+      strikeKind: 'punch',
       dashTimer: 0,
       dashDirX: 0,
       dashDirY: 0,
@@ -302,6 +311,10 @@ function createEnemy(state: GameState, kind: EnemyKind, x: number, y: number): E
       damage: 22,
       attackCooldown: randRange(state, 0.6, 1.2),
       windupTimer: 0,
+      windupDuration: 0.85,
+      strikeAnimTimer: 0,
+      strikeAnimDuration: 0.34,
+      strikeKind: 'slam',
       dashTimer: 0,
       dashDirX: 0,
       dashDirY: 0,
@@ -335,6 +348,10 @@ function createEnemy(state: GameState, kind: EnemyKind, x: number, y: number): E
       damage: 18,
       attackCooldown: randRange(state, 0.5, 1.1),
       windupTimer: 0,
+      windupDuration: 0.75,
+      strikeAnimTimer: 0,
+      strikeAnimDuration: 0.3,
+      strikeKind: 'dash',
       dashTimer: 0,
       dashDirX: 0,
       dashDirY: 0,
@@ -368,6 +385,10 @@ function createEnemy(state: GameState, kind: EnemyKind, x: number, y: number): E
     damage: 26,
     attackCooldown: 1.0,
     windupTimer: 0,
+    windupDuration: 0.85,
+    strikeAnimTimer: 0,
+    strikeAnimDuration: 0.36,
+    strikeKind: 'slam',
     dashTimer: 0,
     dashDirX: 0,
     dashDirY: 0,
@@ -688,6 +709,15 @@ function spawnRingTelegraph(
   return tg;
 }
 
+function setPlayerActionAnim(p: PlayerState, kind: PlayerActionAnimKind, duration: number): void {
+  p.actionAnimKind = kind;
+  p.actionAnimDuration = duration;
+  p.actionAnimTimer = duration;
+  p.attackAnimDuration = duration;
+  p.attackAnimTimer = duration;
+  p.animState = 'attack';
+}
+
 function executeMeleeAttack(state: GameState): void {
   const p = state.player;
   const nextStep = (p.comboResetTimer > 0 ? ((p.comboStep % 3) + 1) : 1) as 1 | 2 | 3;
@@ -697,8 +727,8 @@ function executeMeleeAttack(state: GameState): void {
   p.comboStep = nextStep;
   p.comboResetTimer = 0.78;
   p.attackCooldown = spec.cooldown / hasteFactor;
-  p.attackAnimTimer = 0.2;
-  p.animState = 'attack';
+  const animDur = nextStep === 3 ? 0.38 : 0.26;
+  setPlayerActionAnim(p, nextStep === 3 ? 'slash3' : nextStep === 2 ? 'slash2' : 'slash1', animDur);
 
   // ก้าวพุ่งฟันเล็กน้อยเพื่อให้ความรู้สึกกระชับแบบ Hades
   const cos = Math.cos(p.aimAngle);
@@ -761,6 +791,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
 
   switch (card.defId) {
     case 'chain_volt': {
+      setPlayerActionAnim(p, 'cast', 0.34);
       // ชิ่งสายฟ้าสูงสุด 4 ตัวใกล้ที่สุดจากผู้เล่น
       const maxTargets = secondary;
       const hitIds = new Set<string>();
@@ -802,6 +833,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'crimson_cyclone': {
+      setPlayerActionAnim(p, 'cyclone', 0.42);
       const radius = secondary;
       state.events.push({ type: 'cyclone', x: p.x, y: p.y, radius });
       for (const en of state.enemies) {
@@ -826,6 +858,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'phantom_piercer': {
+      setPlayerActionAnim(p, 'pierce', 0.32);
       const dist = secondary;
       const fromX = p.x;
       const fromY = p.y;
@@ -854,6 +887,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'iron_counter': {
+      setPlayerActionAnim(p, 'guard', 0.38);
       p.shield += power;
       p.shieldTimer = 4.0;
       p.reflectDamage = Math.max(p.reflectDamage, secondary);
@@ -862,6 +896,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'blaze_arc': {
+      setPlayerActionAnim(p, 'cleave', 0.34);
       const speed = 620;
       state.projectiles.push({
         id: allocId(state, 'proj'),
@@ -885,6 +920,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'adrenaline': {
+      setPlayerActionAnim(p, 'cast', 0.3);
       p.hasteTimer = Math.max(p.hasteTimer, 4.0);
       p.sp = Math.min(p.maxSp, p.sp + secondary);
       // เติมช่องมือที่ว่างทันที
@@ -895,6 +931,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'thunder_step': {
+      setPlayerActionAnim(p, 'pierce', 0.32);
       const fromX = p.x;
       const fromY = p.y;
       const toX = clamp(p.x + cos * 195, ARENA_MIN_X, ARENA_MAX_X);
@@ -920,6 +957,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'blood_fang': {
+      setPlayerActionAnim(p, 'cleave', 0.36);
       const range = 150;
       const halfArc = (150 * Math.PI) / 360;
       state.events.push({ type: 'slash', x: p.x, y: p.y, angle: p.aimAngle, step: 3, range, arcDeg: 150 });
@@ -945,6 +983,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'blade_storm': {
+      setPlayerActionAnim(p, 'cyclone', 0.46);
       const radius = 220;
       state.events.push({ type: 'cyclone', x: p.x, y: p.y, radius });
       for (const en of state.enemies) {
@@ -968,6 +1007,7 @@ function executeCardEffect(state: GameState, card: CardInstance): void {
     }
 
     case 'overcharge': {
+      setPlayerActionAnim(p, 'cast', 0.32);
       p.overdrive = Math.min(p.maxOverdrive, p.overdrive + power);
       p.shield += secondary;
       p.shieldTimer = Math.max(p.shieldTimer, 4.0);
@@ -1082,6 +1122,11 @@ function updateTelegraphs(state: GameState, dt: number): void {
         if (dist <= tg.radius + p.radius * 0.6) {
           damagePlayer(state, tg.damage, owner);
         }
+        if (owner && owner.hp > 0) {
+          owner.strikeKind = 'slam';
+          owner.strikeAnimDuration = 0.34;
+          owner.strikeAnimTimer = 0.34;
+        }
         state.events.push({ type: 'telegraphDetonate', kind: 'circle', x: tg.x, y: tg.y, radius: tg.radius });
         state.screenShake = Math.max(state.screenShake, 7);
       } else if (tg.kind === 'line') {
@@ -1094,6 +1139,9 @@ function updateTelegraphs(state: GameState, dt: number): void {
         if (owner && owner.hp > 0) {
           owner.x = clamp(endX, ARENA_MIN_X + 20, ARENA_MAX_X - 20);
           owner.y = clamp(endY, ARENA_MIN_Y + 20, ARENA_MAX_Y - 20);
+          owner.strikeKind = 'dash';
+          owner.strikeAnimDuration = 0.3;
+          owner.strikeAnimTimer = 0.3;
         }
         state.events.push({ type: 'telegraphDetonate', kind: 'line', x: endX, y: endY, radius: tg.width });
         state.screenShake = Math.max(state.screenShake, 6);
@@ -1112,7 +1160,10 @@ function updateEnemies(state: GameState, dt: number): void {
 
   for (const en of state.enemies) {
     en.animTime += dt;
+    en.vx = 0;
+    en.vy = 0;
     if (en.hitFlashTimer > 0) en.hitFlashTimer = Math.max(0, en.hitFlashTimer - dt);
+    if (en.strikeAnimTimer > 0) en.strikeAnimTimer = Math.max(0, en.strikeAnimTimer - dt);
 
     // ไฟเผาต่อเนื่องจาก Blaze Arc
     if (en.burnTimer > 0) {
@@ -1149,6 +1200,9 @@ function updateEnemies(state: GameState, dt: number): void {
     // บอสเข้าเฟส 2 ทันทีเมื่อ HP <= 50%
     if (en.kind === 'boss' && en.bossPhase === 1 && en.hp <= en.maxHp * 0.5) {
       en.bossPhase = 2;
+      en.strikeKind = 'roar';
+      en.strikeAnimDuration = 0.45;
+      en.strikeAnimTimer = 0.45;
       state.events.push({ type: 'bossPhase2', x: en.x, y: en.y });
       state.screenShake = Math.max(state.screenShake, 12);
       spawnRingTelegraph(state, en, 380, 48, 1.25, 24);
@@ -1170,6 +1224,9 @@ function updateEnemies(state: GameState, dt: number): void {
         if (dist <= 88) {
           damagePlayer(state, en.damage, en);
         }
+        en.strikeKind = 'punch';
+        en.strikeAnimDuration = 0.28;
+        en.strikeAnimTimer = 0.28;
         en.attackCooldown = 1.25;
       }
       continue;
@@ -1177,38 +1234,54 @@ function updateEnemies(state: GameState, dt: number): void {
 
     if (en.kind === 'brawler') {
       if (dist <= 68 && en.attackCooldown <= 0) {
+        en.windupDuration = 0.35;
         en.windupTimer = 0.35;
+        en.strikeKind = 'punch';
       } else if (dist > 44) {
-        en.x = clamp(en.x + (dx / dist) * en.speed * dt, ARENA_MIN_X + 16, ARENA_MAX_X - 16);
-        en.y = clamp(en.y + (dy / dist) * en.speed * dt, ARENA_MIN_Y + 16, ARENA_MAX_Y - 16);
+        en.vx = (dx / dist) * en.speed;
+        en.vy = (dy / dist) * en.speed;
+        en.x = clamp(en.x + en.vx * dt, ARENA_MIN_X + 16, ARENA_MAX_X - 16);
+        en.y = clamp(en.y + en.vy * dt, ARENA_MIN_Y + 16, ARENA_MAX_Y - 16);
       }
     } else if (en.kind === 'bruiser') {
       if (dist <= 120 && en.attackCooldown <= 0) {
         spawnCircleTelegraph(state, en, p.x, p.y, 92, 0.85, en.damage);
+        en.windupDuration = 0.85;
         en.windupTimer = 0.85;
+        en.strikeKind = 'slam';
         en.attackCooldown = 2.35;
       } else if (dist > 60) {
-        en.x = clamp(en.x + (dx / dist) * en.speed * dt, ARENA_MIN_X + 16, ARENA_MAX_X - 16);
-        en.y = clamp(en.y + (dy / dist) * en.speed * dt, ARENA_MIN_Y + 16, ARENA_MAX_Y - 16);
+        en.vx = (dx / dist) * en.speed;
+        en.vy = (dy / dist) * en.speed;
+        en.x = clamp(en.x + en.vx * dt, ARENA_MIN_X + 16, ARENA_MAX_X - 16);
+        en.y = clamp(en.y + en.vy * dt, ARENA_MIN_Y + 16, ARENA_MAX_Y - 16);
       }
     } else if (en.kind === 'striker') {
       if (dist <= 275 && en.attackCooldown <= 0) {
         spawnLineTelegraph(state, en, Math.atan2(dy, dx), 290, 46, 0.75, en.damage);
+        en.windupDuration = 0.75;
         en.windupTimer = 0.75;
+        en.strikeKind = 'dash';
         en.attackCooldown = 2.25;
       } else if (dist > 80) {
-        en.x = clamp(en.x + (dx / dist) * en.speed * dt, ARENA_MIN_X + 16, ARENA_MAX_X - 16);
-        en.y = clamp(en.y + (dy / dist) * en.speed * dt, ARENA_MIN_Y + 16, ARENA_MAX_Y - 16);
+        en.vx = (dx / dist) * en.speed;
+        en.vy = (dy / dist) * en.speed;
+        en.x = clamp(en.x + en.vx * dt, ARENA_MIN_X + 16, ARENA_MAX_X - 16);
+        en.y = clamp(en.y + en.vy * dt, ARENA_MIN_Y + 16, ARENA_MAX_Y - 16);
       }
     } else if (en.kind === 'boss') {
       if (en.attackCooldown <= 0) {
         if (en.bossPhase === 1) {
           if (en.bossPatternIndex % 2 === 0) {
             spawnCircleTelegraph(state, en, p.x, p.y, 122, 0.85, en.damage);
+            en.windupDuration = 0.85;
             en.windupTimer = 0.85;
+            en.strikeKind = 'slam';
           } else {
             spawnLineTelegraph(state, en, Math.atan2(dy, dx), 340, 56, 0.75, 22);
+            en.windupDuration = 0.75;
             en.windupTimer = 0.75;
+            en.strikeKind = 'dash';
           }
           en.bossPatternIndex += 1;
           en.attackCooldown = 1.95;
@@ -1216,20 +1289,28 @@ function updateEnemies(state: GameState, dt: number): void {
           const pat = en.bossPatternIndex % 3;
           if (pat === 0) {
             spawnRingTelegraph(state, en, 380, 48, 1.25, 24);
+            en.windupDuration = 0.65;
             en.windupTimer = 0.65;
+            en.strikeKind = 'roar';
           } else if (pat === 1) {
             spawnCircleTelegraph(state, en, p.x, p.y, 134, 0.78, 28);
+            en.windupDuration = 0.78;
             en.windupTimer = 0.78;
+            en.strikeKind = 'slam';
           } else {
             spawnLineTelegraph(state, en, Math.atan2(dy, dx), 360, 58, 0.7, 24);
+            en.windupDuration = 0.7;
             en.windupTimer = 0.7;
+            en.strikeKind = 'dash';
           }
           en.bossPatternIndex += 1;
           en.attackCooldown = 1.55;
         }
       } else if (dist > 95) {
-        en.x = clamp(en.x + (dx / dist) * en.speed * dt, ARENA_MIN_X + 24, ARENA_MAX_X - 24);
-        en.y = clamp(en.y + (dy / dist) * en.speed * dt, ARENA_MIN_Y + 24, ARENA_MAX_Y - 24);
+        en.vx = (dx / dist) * en.speed;
+        en.vy = (dy / dist) * en.speed;
+        en.x = clamp(en.x + en.vx * dt, ARENA_MIN_X + 24, ARENA_MAX_X - 24);
+        en.y = clamp(en.y + en.vy * dt, ARENA_MIN_Y + 24, ARENA_MAX_Y - 24);
       }
     }
   }
@@ -1492,6 +1573,10 @@ export function stepGame(state: GameState, input: InputState, rawDt: number): vo
   if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
   if (p.attackCooldown > 0) p.attackCooldown = Math.max(0, p.attackCooldown - dt);
   if (p.attackAnimTimer > 0) p.attackAnimTimer = Math.max(0, p.attackAnimTimer - dt);
+  if (p.actionAnimTimer > 0) {
+    p.actionAnimTimer = Math.max(0, p.actionAnimTimer - dt);
+    if (p.actionAnimTimer === 0) p.actionAnimKind = 'none';
+  }
   if (p.comboResetTimer > 0) {
     p.comboResetTimer = Math.max(0, p.comboResetTimer - dt);
     if (p.comboResetTimer === 0) p.comboStep = 0;

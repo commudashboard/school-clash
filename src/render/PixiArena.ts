@@ -1,7 +1,7 @@
 // ตัวเรนเดอร์ฉากลานโรงเรียนยามค่ำ 2.5D ด้วย PixiJS 8 WebGL
-// ใช้สไปรต์อนิเมะ 8 เฟรมคุณภาพสูงสำหรับทั้งพระเอกและแก๊งคู่แข่ง (แยกพาเลตสี/ขนาด/อาวุธ/ออร่า) + แสงโคมไฟไล่เฉดนุ่มนวล
+// ใช้โครงกระดูกอนิเมะ 15 ข้อต่อ (AnimeRig) เพื่อให้ท่าเดิน วิ่ง ง้าง ฟันคอมโบ และท่าทุบของบอส/ศัตรูขยับจริง 60fps
 
-import { Application, Container, Graphics, Rectangle, Sprite, Text, TextStyle, Texture } from 'pixi.js';
+import { Application, Container, Graphics, Sprite, Text, TextStyle, Texture } from 'pixi.js';
 import {
   ARENA_HEIGHT,
   ARENA_MAX_X,
@@ -11,37 +11,21 @@ import {
   ARENA_WIDTH
 } from '../game/logic';
 import type { EnemyKind, EnemyState, GameEvent, GameState } from '../game/types';
+import { AnimeRig } from './AnimeRig';
 import { VfxLayer } from './VfxLayer';
 
 interface EnemyVisual {
   root: Container;
   shadow: Graphics;
   aura: Graphics;
-  sprite: Sprite;
-  weapon: Graphics;
+  rig: AnimeRig;
   hpBar: Graphics;
   statusG: Graphics;
   nameLabel?: Text;
   kind: EnemyKind;
 }
 
-const HERO_FRAME_W = 120;
-const HERO_FRAME_H = 144;
-const HERO_SCALE = 0.84;
-
-type PaletteKind = 'hero' | EnemyKind;
-
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = (err) => reject(err);
-    img.src = src;
-  });
-}
-
-// สร้างเทกซ์เจอร์แสงฟุ้งไล่ระดับ Radial Gradient นุ่มนวล (ไม่เป็นวงรีแข็งๆ)
+// สร้างเทกซ์เจอร์แสงฟุ้งไล่ระดับ Radial Gradient นุ่มนวล
 function createSoftGlowTexture(size = 256): Texture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -60,97 +44,6 @@ function createSoftGlowTexture(size = 256): Texture {
   return Texture.from(canvas);
 }
 
-// สร้างสไปรต์ชีต 8 เฟรมอนิเมะแยกพาเลตสีเครื่องแบบแก๊งคู่แข่ง (รักษาความคมและเงาอนิเมะครบ 100%)
-function sliceSheetWithPalette(img: HTMLImageElement, palette: PaletteKind): Texture[] {
-  const canvas = document.createElement('canvas');
-  canvas.width = img.width;
-  canvas.height = img.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return [Texture.WHITE];
-
-  ctx.drawImage(img, 0, 0);
-
-  if (palette !== 'hero') {
-    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const d = imageData.data;
-
-    for (let i = 0; i < d.length; i += 4) {
-      const a = d[i + 3];
-      if (a < 10) continue;
-      let r = d[i];
-      let g = d[i + 1];
-      let b = d[i + 2];
-
-      const isWarmAccent = r > g + 26 && r > b + 20;
-      const isGoldAccent = r > 150 && g > 110 && b < 95;
-      const isDarkCoat = r < 72 && g < 72 && b < 82;
-
-      if (palette === 'brawler') {
-        // แก๊งสายหมัด: เครื่องแบบกรมท่าเข้ม + แถบม่วงนีออน
-        if (isWarmAccent || isGoldAccent) {
-          r = Math.min(255, Math.round(r * 0.72 + 45));
-          g = Math.round(g * 0.42);
-          b = Math.min(255, Math.round(b * 0.7 + 165));
-        } else if (isDarkCoat) {
-          r = Math.round(r * 0.75);
-          g = Math.round(g * 0.78);
-          b = Math.min(255, Math.round(b * 1.25 + 16));
-        }
-      } else if (palette === 'bruiser') {
-        // รุ่นพี่ไม้เบสบอล: เสื้อคลุมกากีดำ + แถบส้มทองดุดัน
-        if (isWarmAccent) {
-          r = Math.min(255, Math.round(r * 1.08));
-          g = Math.min(255, Math.round(g * 1.35 + 42));
-          b = Math.round(b * 0.45);
-        } else if (isDarkCoat) {
-          r = Math.min(255, Math.round(r * 1.05 + 12));
-          g = Math.min(255, Math.round(g * 0.95 + 8));
-          b = Math.round(b * 0.75);
-        }
-      } else if (palette === 'striker') {
-        // นักวิ่งพุ่งชน: เครื่องแบบมิดไนท์บลู + แถบฟ้าไซอันความเร็วแสง
-        if (isWarmAccent || isGoldAccent) {
-          r = Math.round(r * 0.28);
-          g = Math.min(255, Math.round(g * 1.35 + 110));
-          b = Math.min(255, Math.round(b * 1.2 + 175));
-        } else if (isDarkCoat) {
-          r = Math.round(r * 0.65);
-          g = Math.min(255, Math.round(g * 0.95 + 12));
-          b = Math.min(255, Math.round(b * 1.35 + 24));
-        }
-      } else if (palette === 'boss') {
-        // พี่สิงห์เหล็ก (บอสดาดฟ้า): เสื้อคลุมดำสนิทตัดแดงเพลิง-ทองอร่าม
-        if (isWarmAccent) {
-          r = Math.min(255, Math.round(r * 1.2 + 30));
-          g = Math.round(g * 0.55);
-          b = Math.round(b * 0.45);
-        } else if (isDarkCoat) {
-          r = Math.min(255, Math.round(r * 0.8 + 14));
-          g = Math.round(g * 0.48);
-          b = Math.round(b * 0.62);
-        }
-      }
-
-      d[i] = r;
-      d[i + 1] = g;
-      d[i + 2] = b;
-    }
-    ctx.putImageData(imageData, 0, 0);
-  }
-
-  const baseTex = Texture.from(canvas);
-  const frames: Texture[] = [];
-  for (let i = 0; i < 8; i++) {
-    frames.push(
-      new Texture({
-        source: baseTex.source,
-        frame: new Rectangle(i * HERO_FRAME_W, 0, HERO_FRAME_W, HERO_FRAME_H)
-      })
-    );
-  }
-  return frames;
-}
-
 export class PixiArena {
   public readonly app = new Application();
   private readonly worldRoot = new Container();
@@ -160,19 +53,13 @@ export class PixiArena {
 
   private vfx!: VfxLayer;
   private softGlowTex!: Texture;
-  private spriteSets: Record<PaletteKind, Texture[]> = {
-    hero: [Texture.WHITE],
-    brawler: [Texture.WHITE],
-    bruiser: [Texture.WHITE],
-    striker: [Texture.WHITE],
-    boss: [Texture.WHITE]
-  };
 
   private heroRoot = new Container();
   private heroShadow = new Graphics();
   private heroAura = new Graphics();
   private heroAim = new Graphics();
-  private heroSprite!: Sprite;
+  private heroRig!: AnimeRig;
+  private dashGhostAccum = 0;
 
   private enemyVisuals = new Map<string, EnemyVisual>();
   private renderedNodeId = '';
@@ -205,34 +92,18 @@ export class PixiArena {
     this.worldRoot.addChild(this.vfx.topContainer);
     this.app.stage.addChild(this.worldRoot);
 
-    await this.loadCharacterSheets();
     this.setupHeroVisual();
     this.buildArenaBackdrop('gate_courtyard');
   }
 
-  private async loadCharacterSheets(): Promise<void> {
-    try {
-      const img = await loadImage('./assets/sprites/leader_red_sheet.png');
-      this.spriteSets.hero = sliceSheetWithPalette(img, 'hero');
-      this.spriteSets.brawler = sliceSheetWithPalette(img, 'brawler');
-      this.spriteSets.bruiser = sliceSheetWithPalette(img, 'bruiser');
-      this.spriteSets.striker = sliceSheetWithPalette(img, 'striker');
-      this.spriteSets.boss = sliceSheetWithPalette(img, 'boss');
-    } catch {
-      // fallback ถ้าภาพโหลดไม่ทัน
-    }
-  }
-
   private setupHeroVisual(): void {
-    this.heroShadow.ellipse(0, 0, 28, 12).fill({ color: 0x020617, alpha: 0.72 });
+    this.heroShadow.ellipse(0, 0, 28, 11).fill({ color: 0x020617, alpha: 0.72 });
     this.heroRoot.addChild(this.heroShadow);
     this.heroRoot.addChild(this.heroAura);
     this.heroRoot.addChild(this.heroAim);
 
-    this.heroSprite = new Sprite(this.spriteSets.hero[0]);
-    this.heroSprite.anchor.set(0.5, 0.9);
-    this.heroSprite.scale.set(HERO_SCALE);
-    this.heroRoot.addChild(this.heroSprite);
+    this.heroRig = new AnimeRig('hero', 0.96);
+    this.heroRoot.addChild(this.heroRig.root);
     this.actorLayer.addChild(this.heroRoot);
   }
 
@@ -248,7 +119,6 @@ export class PixiArena {
     this.lightingLayer.addChild(sp);
   }
 
-  // สร้างฉากลานโรงเรียนอนิเมะยามค่ำพร้อมแสงไฟไล่เฉดนุ่มนวลและเงาตึกเมืองไกลๆ
   private buildArenaBackdrop(nodeId: string): void {
     this.renderedNodeId = nodeId;
     this.bgLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
@@ -271,7 +141,6 @@ export class PixiArena {
     bg.rect(0, 0, ARENA_WIDTH, 155).fill(skyTop);
     bg.rect(0, 68, ARENA_WIDTH, 88).fill({ color: skyMid, alpha: 0.72 });
 
-    // เส้นขอบฟ้าเมืองยามค่ำระยะไกล (เพิ่มความลึกให้ฉาก)
     const skyline = [
       [12, 54, 48], [66, 36, 72], [110, 62, 44], [220, 48, 64],
       [350, 56, 76], [855, 60, 74], [950, 44, 58], [1035, 58, 82],
@@ -288,7 +157,6 @@ export class PixiArena {
       bg.circle(sx, sy, sr).fill({ color: 0xe2e8f0, alpha: 0.45 + (i % 3) * 0.2 });
     }
 
-    // พระจันทร์ (หรือ Blood Moon ในด่านบอสดาดฟ้า)
     const moonX = isBoss ? 640 : 1085;
     const moonY = isBoss ? 68 : 54;
     const moonR = isBoss ? 44 : 28;
@@ -322,7 +190,6 @@ export class PixiArena {
       drawBuilding(410, 460, 116);
       drawBuilding(900, 340, 94);
 
-      // ซุ้มประตูโรงเรียน + เสารั้ว
       bg.rect(545, 76, 190, 74).fill(0x080b18);
       bg.rect(545, 76, 190, 5).fill(0xe11d48);
       bg.rect(532, 86, 18, 64).fill(0x1e293b);
@@ -337,7 +204,6 @@ export class PixiArena {
       bg.rect(0, 122, 532, 3).fill(0x334155);
       bg.rect(748, 122, ARENA_WIDTH - 748, 3).fill(0x334155);
     } else {
-      // ด่านบอสดาดฟ้า: รั้วลวดตาข่ายใต้จันทร์สีเลือด
       bg.rect(0, 134, ARENA_WIDTH, 18).fill(0x1e1022);
       for (let x = 0; x < ARENA_WIDTH; x += 28) {
         bg.moveTo(x, 78).lineTo(x + 28, 134).stroke({ width: 1.5, color: 0x64748b, alpha: 0.42 });
@@ -349,7 +215,7 @@ export class PixiArena {
       bg.rect(0, 74, ARENA_WIDTH, 5).fill(0xe11d48);
     }
 
-    // 3. พื้นลานแอสฟัลต์ยามค่ำ 2.5D + Perspective Grid + สัญลักษณ์กลางลาน
+    // 3. พื้นลานแอสฟัลต์ยามค่ำ 2.5D
     bg.rect(0, 145, ARENA_WIDTH, ARENA_HEIGHT - 145).fill(floorBase);
     bg.rect(0, 142, ARENA_WIDTH, 22).fill(0x1b253b);
     bg.rect(0, 163, ARENA_WIDTH, 3).fill({ color: lineAccent, alpha: 0.48 });
@@ -381,7 +247,6 @@ export class PixiArena {
 
     this.bgLayer.addChild(bg);
 
-    // ป้ายไฟนีออนบนซุ้มประตูโรงเรียน (ด่านบอสดาดฟ้าเปิดฟ้าโล่งให้พระจันทร์สีเลือดเด่นใต้แถบบอส)
     if (!isBoss) {
       const signText = new Text({
         text: '⚡ RAN ACADEMY',
@@ -399,7 +264,6 @@ export class PixiArena {
       this.bgLayer.addChild(signText);
     }
 
-    // 4. เสาโคมไฟโรงเรียน + แสงฟุ้ง Soft Radial Gradient สะท้อนลงพื้นลาน (เนียนนุ่มระดับเกม WebGL)
     const lampXs = [155, 445, 835, 1125];
     const postG = new Graphics();
     for (const lx of lampXs) {
@@ -410,7 +274,6 @@ export class PixiArena {
       this.addSoftLight(lx, 98, 42, 42, 0xffffff, 0.55);
       this.addSoftLight(lx, 228, 360, 155, lampColor, 0.2);
     }
-    // แสงบรรยากาศกลางลานจางๆ
     this.addSoftLight(cx, cy, 520, 260, lineAccent, isBoss ? 0.16 : 0.1);
 
     const vig = new Graphics();
@@ -424,16 +287,14 @@ export class PixiArena {
     const root = new Container();
     const shadow = new Graphics();
     const aura = new Graphics();
-    const sprite = new Sprite(this.spriteSets[enemy.kind][0]);
-    sprite.anchor.set(0.5, 0.9);
-    const weapon = new Graphics();
+    const scale = enemy.kind === 'boss' ? 1.38 : enemy.kind === 'bruiser' ? 1.06 : 0.92;
+    const rig = new AnimeRig(enemy.kind, scale);
     const hpBar = new Graphics();
     const statusG = new Graphics();
 
     root.addChild(shadow);
     root.addChild(aura);
-    root.addChild(sprite);
-    root.addChild(weapon);
+    root.addChild(rig.root);
     root.addChild(statusG);
     root.addChild(hpBar);
 
@@ -450,45 +311,35 @@ export class PixiArena {
         })
       });
       nameLabel.anchor.set(0.5);
-      nameLabel.position.set(0, -172);
+      nameLabel.position.set(0, -206);
       root.addChild(nameLabel);
     }
 
     this.actorLayer.addChild(root);
-    return { root, shadow, aura, sprite, weapon, hpBar, statusG, nameLabel, kind: enemy.kind };
+    return { root, shadow, aura, rig, hpBar, statusG, nameLabel, kind: enemy.kind };
   }
 
-  private updateEnemyVisual(vis: EnemyVisual, en: EnemyState): void {
+  private updateEnemyVisual(vis: EnemyVisual, en: EnemyState, dt: number): void {
     const isBoss = en.kind === 'boss';
     const isBruiser = en.kind === 'bruiser';
     const isStriker = en.kind === 'striker';
+    const baseScale = isBoss ? 1.38 : isBruiser ? 1.06 : 0.92;
 
-    const baseScale = isBoss ? 1.3 : isBruiser ? 0.96 : isStriker ? 0.8 : 0.78;
-    const scaleX = baseScale * (isBruiser ? 1.12 : 1) * en.facing;
-    const scaleY = baseScale;
-
-    const frames = this.spriteSets[en.kind];
-    let frameIdx = 0;
-    if (en.windupTimer > 0) {
-      frameIdx = en.windupTimer < 0.2 ? 7 : 6;
-    } else if (en.stunTimer <= 0) {
-      frameIdx = 2 + (Math.floor(en.animTime * (isStriker ? 12 : 8.5)) % 4);
+    const footstep = vis.rig.updateEnemy(en, dt);
+    if (footstep) {
+      this.vfx.spawnFootDust(en.x, en.y, isBoss ? 0xe11d48 : 0x64748b);
     }
-    vis.sprite.texture = frames[frameIdx] ?? frames[0];
-    vis.sprite.scale.set(scaleX, scaleY);
-    vis.sprite.rotation = en.windupTimer > 0 ? en.facing * -0.1 : Math.sin(en.animTime * 8) * 0.04;
 
     if (en.hitFlashTimer > 0) {
-      vis.sprite.tint = 0xffb4c0;
+      vis.rig.setTint(0xffb4c0, 1);
     } else if (en.stunTimer > 0) {
-      vis.sprite.tint = 0x7dd3fc;
+      vis.rig.setTint(0x7dd3fc, 1);
     } else if (en.windupTimer > 0) {
-      vis.sprite.tint = 0xfef08a;
+      vis.rig.setTint(0xfef08a, 1);
     } else {
-      vis.sprite.tint = 0xffffff;
+      vis.rig.setTint(0xffffff, 1);
     }
 
-    // เงาพื้น + วงออร่าบ่งบอกคลาสศัตรู
     const rimColor = isBoss
       ? en.bossPhase === 2
         ? 0xfacc15
@@ -500,48 +351,30 @@ export class PixiArena {
       : 0xa855f7;
 
     vis.shadow.clear();
-    vis.shadow.ellipse(0, 0, 26 * baseScale, 11 * baseScale).fill({ color: 0x020617, alpha: 0.72 });
+    vis.shadow.ellipse(0, 0, 26 * baseScale, 10 * baseScale).fill({ color: 0x020617, alpha: 0.72 });
 
     vis.aura.clear();
-    vis.aura.ellipse(0, 0, 30 * baseScale, 13 * baseScale).stroke({
+    vis.aura.ellipse(0, 0, 30 * baseScale, 12 * baseScale).stroke({
       width: isBoss ? 3.5 : 2,
       color: rimColor,
       alpha: isBoss ? 0.85 : 0.55
     });
     if (isBoss && en.bossPhase === 2) {
-      const pulse = 44 + Math.sin(en.animTime * 11) * 7;
+      const pulse = 48 + Math.sin(en.animTime * 11) * 7;
       vis.aura.ellipse(0, 0, pulse, pulse * 0.42).stroke({ width: 3, color: 0xfacc15, alpha: 0.85 });
       vis.aura.ellipse(0, 0, pulse * 0.85, pulse * 0.36).fill({ color: 0xe11d48, alpha: 0.16 });
     }
 
-    // อาวุธเด่นประจำคลาส (ไม้เบสบอลเหล็ก / กระบองหนามพี่สิงห์เหล็ก / มีดความเร็วแสง)
-    const w = vis.weapon;
-    w.clear();
-    const windup = en.windupTimer > 0;
-    if (isBruiser || isBoss) {
-      const len = isBoss ? 72 : 48;
-      w.position.set(en.facing * 22 * baseScale, -56 * baseScale);
-      w.rotation = windup ? en.facing * -1.15 : en.facing * 0.35;
-      w.roundRect(-3.5, -len, 7, len, 3).fill(0x334155).stroke({ width: 2, color: windup ? 0xfacc15 : rimColor });
-      w.circle(0, -len + 7, isBoss ? 10 : 6.5).fill(windup ? 0xfacc15 : rimColor);
-    } else if (isStriker) {
-      w.position.set(en.facing * 18 * baseScale, -46 * baseScale);
-      w.rotation = windup ? en.facing * -0.4 : 0;
-      w.poly([0, -2, en.facing * 26, -8, en.facing * 16, 4]).fill({ color: 0x38bdf8, alpha: 0.9 });
-    }
-
-    // หลอดเลือดเหนือหัว
     const hp = vis.hpBar;
     hp.clear();
-    const barW = isBoss ? 108 : 52;
+    const barW = isBoss ? 114 : 54;
     const barH = isBoss ? 9 : 6;
-    const barY = isBoss ? -156 : -118 * baseScale;
+    const barY = isBoss ? -190 : -136 * baseScale;
     const pct = Math.max(0, en.hp / en.maxHp);
     hp.rect(-barW * 0.5, barY, barW, barH).fill({ color: 0x090b14, alpha: 0.88 });
     hp.rect(-barW * 0.5 + 1, barY + 1, (barW - 2) * pct, barH - 2).fill(isBoss ? 0xe11d48 : rimColor);
     hp.rect(-barW * 0.5, barY, barW, barH).stroke({ width: 1, color: 0x64748b, alpha: 0.85 });
 
-    // เอฟเฟกต์สถานะ Stun / Burn
     const st = vis.statusG;
     st.clear();
     if (en.stunTimer > 0) {
@@ -551,8 +384,8 @@ export class PixiArena {
       }
     }
     if (en.burnTimer > 0) {
-      st.circle(Math.sin(en.animTime * 16) * 10, -52 * baseScale, 8).fill({ color: 0xf97316, alpha: 0.65 });
-      st.circle(0, -60 * baseScale, 4.5).fill({ color: 0xfef08a, alpha: 0.9 });
+      st.circle(Math.sin(en.animTime * 16) * 10, -56 * baseScale, 8).fill({ color: 0xf97316, alpha: 0.65 });
+      st.circle(0, -64 * baseScale, 4.5).fill({ color: 0xfef08a, alpha: 0.9 });
     }
   }
 
@@ -567,45 +400,42 @@ export class PixiArena {
       this.buildArenaBackdrop(state.currentNodeId);
     }
 
-    const heroTex = this.heroSprite.texture;
     for (const ev of events) {
-      this.vfx.handleEvent(ev, heroTex, HERO_SCALE);
+      this.vfx.handleEvent(ev);
     }
 
-    // 1. อัปเดตพระเอก "เสือ (Tiger)" ด้วยสไปรต์ 8 เฟรม
+    // 1. อัปเดตโครงกระดูกอนิเมะ 15 ข้อต่อของพระเอก "เสือ (Tiger)"
     const p = state.player;
     this.heroRoot.position.set(p.x, p.y);
     this.heroRoot.zIndex = p.y;
 
-    let frameIdx = 0;
-    if (p.attackAnimTimer > 0) {
-      frameIdx = p.attackAnimTimer > 0.1 ? 6 : 7;
-    } else if (p.animState === 'dash') {
-      frameIdx = 6;
-    } else if (p.animState === 'run') {
-      frameIdx = 2 + (Math.floor(p.animTime * 11) % 4);
-    } else {
-      frameIdx = Math.floor(p.animTime * 3.2) % 2;
+    const footstep = this.heroRig.updateHero(p, dt);
+    if (footstep) {
+      this.vfx.spawnFootDust(p.x, p.y, p.hasteTimer > 0 ? 0x4ade80 : 0x94a3b8);
     }
-    this.heroSprite.texture = this.spriteSets.hero[frameIdx] ?? this.spriteSets.hero[0];
 
-    const breathe = p.animState === 'idle' ? 1 + Math.sin(p.animTime * 5) * 0.025 : 1;
-    const dashStretch = p.dashTimer > 0 ? 1.18 : 1;
-    this.heroSprite.scale.set(p.facing * HERO_SCALE * dashStretch, HERO_SCALE * breathe);
-    this.heroSprite.rotation = p.animState === 'run' ? p.facing * 0.06 : p.dashTimer > 0 ? p.facing * 0.16 : 0;
+    // ทิ้งเงาภาพติดตาต่อเนื่องระหว่าง Dash
+    if (p.dashTimer > 0) {
+      this.dashGhostAccum += dt;
+      if (this.dashGhostAccum >= 0.045) {
+        this.dashGhostAccum = 0;
+        this.vfx.spawnDashSilhouette(p.x, p.y, p.facing, 0xf43f5e);
+      }
+    } else {
+      this.dashGhostAccum = 0;
+    }
 
     if (p.hitFlashTimer > 0) {
-      this.heroSprite.tint = 0xff6b81;
+      this.heroRig.setTint(0xff6b81, 1);
     } else if (p.iframeTimer > 0) {
-      this.heroSprite.tint = 0xbae6fd;
+      this.heroRig.setTint(0xbae6fd, 0.8);
     } else {
-      this.heroSprite.tint = 0xffffff;
+      this.heroRig.setTint(0xffffff, 1);
     }
-    this.heroSprite.alpha = p.iframeTimer > 0 ? 0.8 : 1;
 
     // วงเล็งบนพื้นสไตล์ Hades + ออร่าเกราะ/Overdrive/Haste
     this.heroAim.clear();
-    const aimR = 42;
+    const aimR = 44;
     const ax = Math.cos(p.aimAngle) * aimR;
     const ay = Math.sin(p.aimAngle) * aimR * 0.62;
     const aimCol = p.overdrive >= p.maxOverdrive ? 0xfacc15 : 0x38bdf8;
@@ -617,7 +447,6 @@ export class PixiArena {
       .stroke({ width: 2.5, color: aimCol, alpha: 0.85 });
 
     this.heroAura.clear();
-    // วงฐานสีทองแดงอ่อนให้เห็นตัวผู้เล่นชัดท่ามกลางฝูงศัตรู
     this.heroAura.ellipse(0, 0, 29, 12).stroke({ width: 2, color: 0xfacc15, alpha: 0.45 });
     if (p.overdrive >= p.maxOverdrive) {
       const pulse = 36 + Math.sin(state.time * 10) * 5;
@@ -625,14 +454,14 @@ export class PixiArena {
       this.heroAura.ellipse(0, 0, pulse * 0.8, pulse * 0.35).fill({ color: 0xfacc15, alpha: 0.18 });
     }
     if (p.shield > 0) {
-      this.heroAura.circle(0, -48, 50).stroke({ width: 3, color: 0x22d3ee, alpha: 0.85 });
-      this.heroAura.circle(0, -48, 50).fill({ color: 0x22d3ee, alpha: 0.12 });
+      this.heroAura.circle(0, -52, 54).stroke({ width: 3, color: 0x22d3ee, alpha: 0.85 });
+      this.heroAura.circle(0, -52, 54).fill({ color: 0x22d3ee, alpha: 0.12 });
     }
     if (p.hasteTimer > 0) {
       this.heroAura.ellipse(0, 0, 38, 16).stroke({ width: 2.5, color: 0x4ade80, alpha: 0.82 });
     }
 
-    // 2. อัปเดตศัตรูทั้งหมด + Depth Sort ตามแกน Y (2.5D)
+    // 2. อัปเดตโครงกระดูกอนิเมะของศัตรูทั้งหมด + Depth Sort ตามแกน Y
     const aliveIds = new Set<string>();
     for (const en of state.enemies) {
       aliveIds.add(en.id);
@@ -643,7 +472,7 @@ export class PixiArena {
       }
       vis.root.position.set(en.x, en.y);
       vis.root.zIndex = en.y;
-      this.updateEnemyVisual(vis, en);
+      this.updateEnemyVisual(vis, en, dt);
     }
 
     for (const [id, vis] of this.enemyVisuals) {
@@ -658,7 +487,7 @@ export class PixiArena {
     this.vfx.renderProjectiles(state.projectiles);
     this.vfx.update(dt, state.time);
 
-    // 4. สั่นกล้อง Screen Shake เมื่อฟันโดนหรือระเบิดท่าไม้ตาย
+    // 4. สั่นกล้อง Screen Shake
     if (state.screenShake > 0.3) {
       this.worldRoot.position.set(
         this.nextShakeOffset(state.screenShake),
