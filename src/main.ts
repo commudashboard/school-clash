@@ -1,5 +1,5 @@
 // จุดเริ่มต้นหลักของ RAN Academy: Overdrive
-// เชื่อม PixiArena (WebGL 2.5D) + Pure GameLogic + HudOverlay + CutInOverlay + WebAudio SFX
+// เชื่อม ThreeArena (Three.js 3D RAN-Style) + Pure GameLogic + HudOverlay + CutInOverlay + WebAudio SFX
 
 import './styles/main.css';
 import { sfx } from './audio/sfx';
@@ -14,7 +14,7 @@ import {
   upgradeDeckCard
 } from './game/logic';
 import type { GameEvent, GameState } from './game/types';
-import { PixiArena } from './render/PixiArena';
+import { ThreeArena } from './render/ThreeArena';
 import { CutInOverlay } from './ui/CutInOverlay';
 import { HudOverlay } from './ui/HudOverlay';
 
@@ -101,8 +101,36 @@ async function bootstrap(): Promise<void> {
   }
 
   const state = createInitialState(20261225);
-  const arena = new PixiArena();
-  await arena.init(pixiRoot);
+
+  // แสดงหน้าจอโหลดสั้นๆ ระหว่างโหลดโมเดลตัวละครและอาวุธ 3D (.glb)
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop" style="pointer-events:auto;">
+      <div class="title-card" style="max-width:460px;text-align:center;">
+        <div class="title-badge">⚡ THREE.JS 3D ENGINE</div>
+        <h2 style="margin:12px 0 6px;font-size:24px;color:#f8fafc;">กำลังโหลดโมเดล 3D สถาบัน RAN...</h2>
+        <p style="margin:0;color:#94a3b8;font-size:14px;">เตรียมตัวละคร 3D, แอนิเมชันต่อสู้ 22 ท่า และอาวุธ +9</p>
+      </div>
+    </div>
+  `;
+
+  const arena = new ThreeArena();
+  try {
+    await arena.init(pixiRoot);
+  } catch (err) {
+    modalRoot.innerHTML = `
+      <div class="modal-backdrop" style="pointer-events:auto;">
+        <div class="title-card" style="max-width:520px;text-align:center;">
+          <div class="title-badge">⚠️ LOAD ERROR</div>
+          <h2 style="margin:12px 0 8px;font-size:22px;color:#fb7185;">ไม่สามารถโหลดโมเดล 3D ได้</h2>
+          <p id="load-error-msg" style="margin:0;color:#cbd5e1;font-size:14px;"></p>
+        </div>
+      </div>
+    `;
+    const msgEl = modalRoot.querySelector('#load-error-msg');
+    if (msgEl) msgEl.textContent = err instanceof Error ? err.message : String(err);
+    throw err;
+  }
+  modalRoot.innerHTML = '';
 
   const cutIn = new CutInOverlay(cutinRoot);
 
@@ -190,8 +218,13 @@ async function bootstrap(): Promise<void> {
     keys.delete(e.code);
   });
 
-  // ผูกเมาส์บนแคนวาส (เล็งทิศ + คลิกซ้ายฟัน + คลิกขวา Dash)
-  const canvas = arena.app.canvas;
+  window.addEventListener('blur', () => {
+    keys.clear();
+    mouseHeld = false;
+  });
+
+  // ผูกเมาส์บนแคนวาส 3D (Raycasting พื้น + คลิกซ้ายฟัน + คลิกขวา Dash)
+  const canvas = arena.canvas;
   canvas.addEventListener('pointermove', (e) => {
     const pt = arena.clientToWorld(e.clientX, e.clientY);
     input.aimX = pt.x;
@@ -256,10 +289,9 @@ async function bootstrap(): Promise<void> {
     queuedCardSlot = null;
     queuedOverdrive = false;
 
-    state.events = [];
     stepGame(state, input, dt);
 
-    // ปลุก Cut-in เต็มจอและเล่นเสียงเอฟเฟกต์จากอีเวนต์ในเฟรมนี้
+    // ปลุก Cut-in เต็มจอและเล่นเสียงเอฟเฟกต์จากอีเวนต์ในเฟรมนี้ (รวมอีเวนต์จาก HUD เช่น ฮีลห้องพยาบาล)
     for (const ev of state.events) {
       if (ev.type === 'cutInStart') {
         cutIn.show(ev.titleTh);
@@ -268,6 +300,7 @@ async function bootstrap(): Promise<void> {
     playEventsSfx(state.events);
 
     arena.sync(state, state.events, dt);
+    state.events = [];
     hud.sync(state);
 
     requestAnimationFrame(tick);

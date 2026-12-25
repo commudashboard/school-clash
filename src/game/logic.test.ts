@@ -71,8 +71,9 @@ function makeDummyEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
 }
 
 describe('RAN Academy: Overdrive — Pure Deterministic Engine', () => {
-  it('ไม่มีการ import pixi.js หรือเรียก Math.random() ใน src/game/*', () => {
+  it('ไม่มีการ import pixi.js / three หรือเรียก Math.random() ใน src/game/*', () => {
     expect(logicSrc).not.toMatch(/pixi\.js/i);
+    expect(logicSrc).not.toMatch(/from\s+['"]three['"]/i);
     expect(logicSrc).not.toMatch(/Math\.random\s*\(/);
     expect(cardsSrc).not.toMatch(/Math\.random\s*\(/);
   });

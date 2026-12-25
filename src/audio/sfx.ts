@@ -1,5 +1,5 @@
 // ระบบเสียงเอฟเฟกต์ WebAudio สังเคราะห์ล้วน (พอร์ตจาก js/sfx.js เดิม + เพิ่มเสียงการ์ด/Dash/Cut-in)
-// แยกขาดจาก PixiJS และมีระบบ Voice Throttling ป้องกันเสียงแตกตอนคอมโบรัว
+// แยกขาดจาก Renderer และมีระบบ Voice Throttling ป้องกันเสียงแตกตอนคอมโบรัว
 
 export type SfxName =
   | 'slash1'

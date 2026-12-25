@@ -1,5 +1,5 @@
 // ชนิดข้อมูลแกนกลางของ RAN Academy: Overdrive
-// แยกขาดจาก PixiJS และ DOM 100% เพื่อให้รัน Unit Test ใน Node/Vitest ได้อย่างแม่นยำ
+// แยกขาดจาก Three.js และ DOM 100% เพื่อให้รัน Unit Test ใน Node/Vitest ได้อย่างแม่นยำ
 
 export type GamePhase =
   | 'title'
