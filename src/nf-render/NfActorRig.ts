@@ -1297,15 +1297,20 @@ export class EnemyActor3D {
     }
 
     const isBoss = enemy.archetype === 'boss_stationmaster' || enemy.archetype === 'pier_crane_boss';
+    const isRareOrElite = enemy.tier === 'rare' || enemy.tier === 'elite';
     this.hpCanvas = document.createElement('canvas');
-    this.hpCanvas.width = isBoss ? 360 : 220;
-    this.hpCanvas.height = isBoss ? 68 : 48;
+    this.hpCanvas.width = isBoss || isRareOrElite ? 360 : 240;
+    this.hpCanvas.height = isBoss ? 68 : 52;
     this.hpCtx = this.hpCanvas.getContext('2d')!;
     this.hpTex = new THREE.CanvasTexture(this.hpCanvas);
     const spMat = new THREE.SpriteMaterial({ map: this.hpTex, transparent: true, depthTest: false });
     this.hpSprite = new THREE.Sprite(spMat);
-    this.hpSprite.scale.set(isBoss ? 3.2 : 1.9, isBoss ? 0.62 : 0.42, 1);
-    this.hpSprite.position.set(0, isBoss ? 3.2 : enemy.archetype === 'boss_speaker' ? 3.2 : 2.3, 0);
+    this.hpSprite.scale.set(isBoss ? 3.2 : isRareOrElite ? 2.8 : 2.0, isBoss ? 0.62 : 0.46, 1);
+    this.hpSprite.position.set(
+      0,
+      isBoss ? 3.2 : enemy.archetype === 'boss_speaker' ? 3.2 : enemy.tier === 'rare' ? 2.85 : enemy.tier === 'elite' ? 2.65 : 2.3,
+      0
+    );
     this.root.add(this.hpSprite);
   }
 
@@ -1403,7 +1408,18 @@ export class EnemyActor3D {
   }
 
   private buildHumanoidEnemy(bundle: NfModelBundle, archetype: EnemyArchetype): void {
-    const isTactical = archetype === 'welder' || archetype === 'signal_guard' || archetype === 'boss_stationmaster' || archetype === 'pier_crane_boss';
+    const isElite =
+      archetype === 'market_elite_bruiser' ||
+      archetype === 'pier_elite_captain' ||
+      archetype === 'platform_conductor_elite';
+    const isRare = archetype === 'platform_phantom_rare';
+    const isTactical =
+      archetype === 'welder' ||
+      archetype === 'signal_guard' ||
+      archetype === 'boss_stationmaster' ||
+      archetype === 'pier_crane_boss' ||
+      isElite ||
+      isRare;
     const isFemaleRpm = archetype === 'announcer';
 
     const template = isTactical
@@ -1417,9 +1433,31 @@ export class EnemyActor3D {
         ? 1.42
         : archetype === 'pier_crane_boss'
           ? 1.36
-          : archetype === 'welder'
-            ? 1.12
-            : 1.02;
+          : isRare
+            ? 1.32
+            : isElite
+              ? 1.22
+              : archetype === 'welder'
+                ? 1.12
+                : 1.02;
+
+    if (isElite || isRare) {
+      const auraGeo = new THREE.RingGeometry(0.75, 1.08, 28);
+      auraGeo.rotateX(-Math.PI / 2);
+      const auraHex = isRare ? 0xc084fc : 0xf59e0b;
+      const aura = new THREE.Mesh(
+        auraGeo,
+        new THREE.MeshBasicMaterial({
+          color: auraHex,
+          transparent: true,
+          opacity: 0.62,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        })
+      );
+      aura.position.y = 0.06;
+      this.root.add(aura);
+    }
 
     this.modelRoot = SkeletonUtils.clone(template);
     this.modelRoot.scale.setScalar(scale);
@@ -1458,6 +1496,18 @@ export class EnemyActor3D {
               mat.emissive.setHex(0x431407);
               mat.emissiveIntensity = 0.2;
             }
+          } else if (archetype === 'platform_phantom_rare') {
+            mat.color.set(isVisor ? '#38bdf8' : '#3b0764');
+            mat.emissive.setHex(isVisor ? 0x38bdf8 : 0x9333ea);
+            mat.emissiveIntensity = isVisor ? 2.2 : 0.65;
+          } else if (
+            archetype === 'market_elite_bruiser' ||
+            archetype === 'pier_elite_captain' ||
+            archetype === 'platform_conductor_elite'
+          ) {
+            mat.color.set(isVisor ? '#facc15' : '#451a03');
+            mat.emissive.setHex(isVisor ? 0xfacc15 : 0xb45309);
+            mat.emissiveIntensity = isVisor ? 2.0 : 0.42;
           } else if (archetype === 'signal_guard') {
             mat.color.set(isVisor ? '#fef08a' : '#534077');
             mat.emissive.setHex(isVisor ? 0xfbbf24 : 0x30164d);
@@ -1656,16 +1706,19 @@ export class EnemyActor3D {
     }
 
     const isBoss = enemy.archetype === 'boss_stationmaster' || enemy.archetype === 'pier_crane_boss';
-    ctx.font = `700 ${isBoss ? 22 : 18}px "Kanit", sans-serif`;
+    const isRare = enemy.tier === 'rare';
+    const isElite = enemy.tier === 'elite';
+    ctx.font = `700 ${isBoss || isRare ? 21 : 17}px "Kanit", sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = isBoss ? '#fca5a5' : '#e2e8f0';
+    ctx.fillStyle = isBoss ? '#fca5a5' : isRare ? '#e879f9' : isElite ? '#fde047' : '#e2e8f0';
     const tags: string[] = [];
     if (enemy.tauntTimer > 0) tags.push('🛡️ดึงเป้า');
     if (enemy.slowTimer > 0) tags.push('❄️หน่วง');
     if (enemy.weakenTimer > 0) tags.push('🎵ลดพลัง');
     if (isBoss && enemy.aiPhase === 'recover') tags.push('เปิดช่องสวน!');
-    const label = tags.length > 0 ? `${enemy.nameTh} · ${tags.join(' ')}` : enemy.nameTh;
-    ctx.fillText(label, w / 2, isBoss ? 24 : 20);
+    const lvPrefix = enemy.archetype !== 'boss_speaker' ? `LV.${enemy.level} ` : '';
+    const label = tags.length > 0 ? `${lvPrefix}${enemy.nameTh} · ${tags.join(' ')}` : `${lvPrefix}${enemy.nameTh}`;
+    ctx.fillText(label, w / 2, isBoss ? 24 : 20, w - 16);
 
     const barX = 18;
     const barY = isBoss ? 34 : 26;

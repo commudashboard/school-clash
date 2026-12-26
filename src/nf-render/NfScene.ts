@@ -236,6 +236,8 @@ export class NfSceneRenderer {
   private towerBeaconMesh: THREE.Mesh | null = null;
   private shortcutGateMesh: THREE.Mesh | null = null;
   private breakerLampMat: THREE.MeshStandardMaterial | null = null;
+  private platSwitchNLampMat: THREE.MeshStandardMaterial | null = null;
+  private platSwitchSLampMat: THREE.MeshStandardMaterial | null = null;
   private tidalWaterMesh: THREE.Mesh | null = null;
   private tideBuoyMats: THREE.MeshStandardMaterial[] = [];
   private alleyLamps: Array<{ light: THREE.PointLight; x: number; baseIntensity: number }> = [];
@@ -864,6 +866,27 @@ export class NfSceneRenderer {
       this.scene.add(hanger);
     }
 
+    // แท่นสวิตช์รางคู่ เหนือ–ใต้ (โซน 5 ชานชาลาร้าง) — สับพร้อมกันใน 8 วิ เปิดคลังสัญญาณ!
+    for (const [isN, sx, sz] of [
+      [true, 84.5, -8.5],
+      [false, 84.5, 8.5]
+    ] as const) {
+      const ped = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 1.35, 0.55),
+        new THREE.MeshStandardMaterial({ color: 0x312e81, metalness: 0.7, roughness: 0.35 })
+      );
+      ped.position.set(sx, 0.68, sz);
+      ped.castShadow = true;
+      this.scene.add(ped);
+
+      const lampMat = new THREE.MeshStandardMaterial({ color: 0xc084fc, emissive: 0xc084fc, emissiveIntensity: 1.5 });
+      if (isN) this.platSwitchNLampMat = lampMat;
+      else this.platSwitchSLampMat = lampMat;
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), lampMat);
+      orb.position.set(sx, 1.55, sz);
+      this.scene.add(orb);
+    }
+
     // โกลฟุตซอล
     const goalMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.4, roughness: 0.4 });
     for (const gx of [32.3, 49.7]) {
@@ -1017,6 +1040,16 @@ export class NfSceneRenderer {
       const hex = state.flags.breakerFlipped ? 0x4ade80 : 0xef4444;
       this.breakerLampMat.color.setHex(hex);
       this.breakerLampMat.emissive.setHex(hex);
+    }
+    if (this.platSwitchNLampMat) {
+      const hex = state.flags.platformVaultClaimed ? 0x4ade80 : state.flags.platformSwitchNTimer > 0 ? 0x38bdf8 : 0xc084fc;
+      this.platSwitchNLampMat.color.setHex(hex);
+      this.platSwitchNLampMat.emissive.setHex(hex);
+    }
+    if (this.platSwitchSLampMat) {
+      const hex = state.flags.platformVaultClaimed ? 0x4ade80 : state.flags.platformSwitchSTimer > 0 ? 0x38bdf8 : 0xc084fc;
+      this.platSwitchSLampMat.color.setHex(hex);
+      this.platSwitchSLampMat.emissive.setHex(hex);
     }
 
     // อัปเดตระดับน้ำขึ้น–ลงจริงในโซน 4 ท่าเรือ (หลีกเลี่ยงจุด coplanar y=0 พอดีด้วย offset เบาๆ)

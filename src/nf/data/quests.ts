@@ -63,10 +63,30 @@ export const QUEST_STAGES: Record<QuestStage, QuestStageInfo> = {
   }
 };
 
-export function getQuestObjective(stage: QuestStage, scrapCount: number, breakerFlipped: boolean): string {
+export function getQuestObjective(
+  stage: QuestStage,
+  scrapCount: number,
+  breakerFlipped: boolean,
+  pierQuestStage?: string,
+  pierKills = 0,
+  pierBossDefeated = false
+): string {
   if (stage === 'market_breaker') {
     const brk = breakerFlipped ? 'เบรกเกอร์เปิดแล้ว ✓' : 'สับเบรกเกอร์ [F] ทางเหนือตลาด';
     return `ตลาดใต้ราง: ${brk} · เศษโลหะ ${Math.min(5, scrapCount)}/5 ชิ้น`;
+  }
+  if (stage === 'completed') {
+    if (pierQuestStage === 'hunt_smugglers') {
+      return `ท่าเรือศิลาเวหา (ฝน): ปราบเงากะลาสี ${Math.min(3, pierKills)}/3 ตัว`;
+    }
+    if (pierQuestStage === 'defeat_crane') {
+      return pierBossDefeated
+        ? 'ท่าเรือศิลาเวหา: กลับไปรายงาน “ฝน” [F] รับรางวัลตำราสกิล!'
+        : 'ท่าเรือศิลาเวหา (ฝน): ปราบมินิบอส “เงาคนคุมเครนท่าเรือ” ฝั่งตะวันออก';
+    }
+    if (pierQuestStage === 'done') {
+      return 'ลุยชานชาลาร้าง สาย 05 (LV 55–100): สับสวิตช์คู่ เหนือ–ใต้ เปิดคลังสัญญาณ หรือล่าเงาหายาก!';
+    }
   }
   return QUEST_STAGES[stage].objectiveTh;
 }

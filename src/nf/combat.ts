@@ -2,7 +2,7 @@
 
 import { getItemDef, getWeaponKindFromItem } from './data/items';
 import { isInSafeZone } from './data/mapData';
-import { skillCooldown } from './training';
+import { getJobBonuses, skillCooldown } from './training';
 import {
   COMBO_RESET_WINDOW_SEC,
   DASH_DISTANCE_M,
@@ -27,9 +27,23 @@ export interface DerivedStats {
   maxHp: number;
   maxStamina: number;
   atkBonus: number;
+  skillPower: number;
   defense: number;
   moveSpeed: number;
   staminaRegen: number;
+  critRate: number;
+  critMult: number;
+  accuracy: number;
+  evasion: number;
+  healBonus: number;
+  reflectBonus: number;
+}
+
+export function nextWorldRandom(state: WorldState): number {
+  state.rngState = (state.rngState + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(state.rngState ^ (state.rngState >>> 15), 1 | state.rngState);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
 export function normalizeAngle(a: number): number {
@@ -40,10 +54,40 @@ export function normalizeAngle(a: number): number {
 }
 
 export function getDerivedStats(p: PlayerState): DerivedStats {
-  const {mask,forge} = p.training.paths[p.weaponKind];
-  let eqAtk = forge + ((mask & 1) ? 2 : 0) + ((mask & 2) ? 4 : 0);
-  let eqDef = p.training.armor + ((mask & 4) ? 3 : 0);
-  let eqHp = 0;
+  const { mask, forge } = p.training.paths[p.weaponKind];
+  const job = getJobBonuses(p);
+  const books = p.learnedBooks ?? [];
+  const intellect = p.stats.intellect ?? 0;
+
+  // โหนด Skill Tree 0..9 (คงโหนด 0..3 เดิมไว้ 100% + ขยายถึง LV 100!)
+  const nodeAtk =
+    ((mask & 1) ? 2 : 0) +
+    ((mask & 2) ? 4 : 0) +
+    ((mask & 32) ? 8 : 0) +
+    ((mask & 256) ? 18 : 0) +
+    ((mask & 512) ? 25 : 0);
+  const nodeDef = ((mask & 4) ? 3 : 0) + ((mask & 64) ? 10 : 0) + ((mask & 512) ? 15 : 0);
+  const nodeHp = ((mask & 64) ? 120 : 0) + ((mask & 512) ? 200 : 0);
+  const nodeSkillPower = (mask & 128) ? 15 : 0;
+  const nodeCritRate = ((mask & 16) ? 0.06 : 0) + ((mask & 256) ? 0.08 : 0) + ((mask & 512) ? 0.1 : 0);
+  const nodeCritMult = ((mask & 32) ? 0.25 : 0) + ((mask & 256) ? 0.2 : 0);
+  const nodeAcc = (mask & 16) ? 12 : 0;
+  const nodeEva = (mask & 64) ? 8 : 0;
+
+  // โบนัสถาวรจากตำราสกิล
+  const hasBook = (id: string) => books.includes(id);
+  const bookCritRate = hasBook('book_crit_focus') ? 0.07 : 0;
+  const bookCritMult = hasBook('book_crit_focus') ? 0.15 : 0;
+  const bookEva = hasBook('book_evasion_step') ? 12 : 0;
+  const bookAcc = hasBook('book_evasion_step') ? 10 : 0;
+  const bookSkillPower = hasBook('book_wave_mastery') ? 14 : 0;
+  const bookStamina = hasBook('book_wave_mastery') ? 20 : 0;
+  const bookDef = hasBook('book_iron_guard') ? 8 : 0;
+  const bookHp = hasBook('book_iron_guard') ? 90 : 0;
+
+  let eqAtk = forge + nodeAtk + job.atk;
+  let eqDef = p.training.armor + nodeDef + job.def + bookDef;
+  let eqHp = nodeHp + job.maxHp + bookHp;
   let eqSpd = 0;
   let eqRegen = 0;
 
@@ -59,13 +103,27 @@ export function getDerivedStats(p: PlayerState): DerivedStats {
     eqRegen += def.stats.staminaRegen ?? 0;
   }
 
+  const baseLevelCrit = p.level >= 2 ? 0.04 : 0;
+  const critRate = Math.min(
+    0.75,
+    Math.max(0, baseLevelCrit + p.stats.agility * 0.006 + intellect * 0.004 + nodeCritRate + job.critRate + bookCritRate)
+  );
+  const critMult = 1.5 + p.stats.power * 0.005 + nodeCritMult + job.critMult + bookCritMult;
+
   return {
     maxHp: PLAYER_BASE_MAX_HP + p.stats.endurance * 14 + eqHp,
-    maxStamina: PLAYER_BASE_MAX_STAMINA,
+    maxStamina: PLAYER_BASE_MAX_STAMINA + intellect * 3 + job.maxStamina + bookStamina,
     atkBonus: p.stats.power * 2 + eqAtk,
+    skillPower: Math.round(intellect * 2.5) + nodeSkillPower + job.skillPower + bookSkillPower,
     defense: Math.floor(p.stats.endurance * 0.7) + eqDef,
-    moveSpeed: 5.0 + Math.min(15,p.stats.agility) * 0.2 + eqSpd,
-    staminaRegen: PLAYER_STAMINA_REGEN_PER_SEC + p.stats.agility * 0.8 + eqRegen
+    moveSpeed: 5.0 + Math.min(15, p.stats.agility) * 0.2 + eqSpd,
+    staminaRegen: PLAYER_STAMINA_REGEN_PER_SEC + p.stats.agility * 0.8 + eqRegen,
+    critRate,
+    critMult,
+    accuracy: Math.round(10 + p.stats.agility * 1.2 + nodeAcc + job.accuracy + bookAcc),
+    evasion: Math.round(4 + p.stats.agility * 0.9 + p.stats.endurance * 0.3 + nodeEva + job.evasion + bookEva),
+    healBonus: Math.floor(intellect * 2) + job.healBonus,
+    reflectBonus: job.reflectBonus
   };
 }
 
@@ -205,7 +263,7 @@ function beginAttack(state: WorldState, p: PlayerState, kind: 'basic' | 'skill',
     reach: effectiveReach,
     arcDeg: spec.arcDeg,
     width: spec.width,
-    damage: spec.damage > 0 ? spec.damage + derived.atkBonus : 0,
+    damage: spec.damage > 0 ? spec.damage + derived.atkBonus + (kind === 'skill' ? derived.skillPower : 0) : 0,
     pushBack: spec.pushBack,
     heavy: spec.heavy,
     createsTrace: spec.createsTrace,
@@ -339,6 +397,54 @@ export function tryTriggerSoundTrace(state: WorldState, actor: PlayerState = sta
   return true;
 }
 
+// รวบมอนสเตอร์ [G]: ส่งคลื่นวิทยุเรียกรวมมอนสเตอร์ในระยะ 12m เข้าหาตัวเพื่อเก็บเลเวลเป็นกลุ่ม
+export function tryGatherPull(state: WorldState, actor: PlayerState = state.player): boolean {
+  if (state.relay || actor.gatherCd > 0 || actor.attack || actor.dashTimer > 0) return false;
+  if (isInSafeZone(actor.x, actor.z)) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: 'ใช้คลื่นรวบมอนสเตอร์ได้เฉพาะนอกเขตปลอดภัย' });
+    return false;
+  }
+  const radius = 12.0;
+  let pulled = 0;
+  for (const enemy of state.enemies) {
+    if (enemy.aiPhase === 'dead' || enemy.archetype === 'dummy' || enemy.isDestructibleProp) continue;
+    const dx = actor.x - enemy.x;
+    const dz = actor.z - enemy.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > radius) continue;
+    // ห้ามดึงมอนทะลุกำแพงหรือสิ่งกีดขวาง
+    const angleToEnemy = Math.atan2(enemy.z - actor.z, enemy.x - actor.x);
+    const clearDist = raycastObstaclesDistance(actor.x, actor.z, angleToEnemy, dist, state.flags.breakerFlipped, state.tideHigh);
+    if (clearDist < dist - enemy.radius - 0.15) continue;
+    if (enemy.aiPhase === 'patrol' || enemy.aiPhase === 'return') {
+      enemy.aiPhase = 'chase';
+    }
+    enemy.tauntTargetId = actor.id;
+    enemy.tauntTimer = Math.max(enemy.tauntTimer, 4.5);
+    const isBoss = enemy.tier === 'boss';
+    if (!isBoss && dist > 2.2) {
+      const pull = Math.min(2.6, dist - 1.8);
+      const moved = moveWithCollision(
+        enemy.x,
+        enemy.z,
+        (dx / dist) * pull,
+        (dz / dist) * pull,
+        enemy.radius,
+        state.flags.breakerFlipped,
+        state.tideHigh
+      );
+      // ห้ามดึงมอนนอกลานวิทยุข้ามแนวเขตปลอดภัย (X < 4.55)
+      if (enemy.zone !== 'courtyard' && moved.x < 4.55) moved.x = 4.55;
+      enemy.x = moved.x;
+      enemy.z = moved.z;
+    }
+    pulled++;
+  }
+  actor.gatherCd = 8.0;
+  state.events.push({ type: 'gatherPull', actorId: actor.id, x: actor.x, z: actor.z, radius, pulled });
+  return true;
+}
+
 function applyDamageToEnemy(
   state: WorldState,
   attacker: PlayerState,
@@ -361,7 +467,27 @@ function applyDamageToEnemy(
 ): boolean {
   if (enemy.aiPhase === 'dead' || rawDamage <= 0) return false;
 
+  const derived = getDerivedStats(attacker);
+
+  // ตรวจสอบความแม่นยำ vs หลบหลีกของศัตรู (ศัตรูต้นเกม evasion=0 โดน 100%, ศัตรูระดับสูง/Elite/Rare ต้องอัป DEX หรือตำรา!)
+  if (!opts.isTraceReplay && !opts.isReflect && enemy.archetype !== 'dummy' && enemy.evasion > 0) {
+    const hitChance = Math.max(0.65, Math.min(1.0, (95 + derived.accuracy - enemy.evasion) / 100));
+    if (hitChance < 1.0 && nextWorldRandom(state) > hitChance) {
+      state.events.push({ type: 'attackMiss', actorId: attacker.id, x: enemy.x, z: enemy.z, targetId: enemy.id });
+      return false;
+    }
+  }
+
+  // คำนวณ Critical Hit แบบ Deterministic จาก state.rngState
+  let isCrit = false;
   let dmg = rawDamage;
+  if (!opts.isTraceReplay && !opts.isReflect && derived.critRate > 0) {
+    if (nextWorldRandom(state) < derived.critRate) {
+      isCrit = true;
+      dmg = Math.round(dmg * derived.critMult);
+    }
+  }
+
   let blockedFront = false;
 
   if (enemy.frontalBlockRatio > 0 && enemy.aiPhase !== 'stagger') {
@@ -397,6 +523,7 @@ function applyDamageToEnemy(
       heavy: opts.heavy,
       blockedFront: false,
       isTraceReplay: opts.isTraceReplay,
+      isCrit,
       targetId: enemy.id
     });
     if (opts.isTraceReplay) {
@@ -485,6 +612,7 @@ function applyDamageToEnemy(
     blockedFront,
     isTraceReplay: opts.isTraceReplay,
     isReflect: opts.isReflect,
+    isCrit,
     targetId: enemy.id
   });
 
@@ -555,7 +683,7 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
     for (const enemy of state.enemies) {
       if (enemy.aiPhase === 'dead') continue;
       if (isCircleInRect(enemy.x, enemy.z, enemy.radius, fromX, fromZ, returnAngle, effectiveReturnDist, 2.0)) {
-        applyDamageToEnemy(state, p, enemy, spec.damage + derived.atkBonus, fromX, fromZ, {
+        applyDamageToEnemy(state, p, enemy, spec.damage + derived.atkBonus + derived.skillPower, fromX, fromZ, {
           pushBack: 0.35,
           heavy: true,
           interrupts: false,
@@ -567,10 +695,11 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
   }
 
   // 3. โล่ล้อเหล็ก สกิล 2 "ตั้งแนว"
+  const derivedSpecial = getDerivedStats(p);
   if (spec.guardDuration) {
     p.guardTimer = spec.guardDuration;
     p.guardBlockRatio = spec.guardBlockRatio ?? 0.75;
-    p.guardReflect = spec.guardReflect ?? 12;
+    p.guardReflect = (spec.guardReflect ?? 12) + derivedSpecial.reflectBonus;
   }
 
   const inCombatZone = !isInSafeZone(p.x, p.z);
@@ -600,18 +729,19 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
     if (inCombatZone) p.contribution.blocked += 25;
   }
 
-  // 6. ส้อมเสียงยาว สกิล 1 "ปรับคลื่น" — ฟื้นพลังตัวเองและเพื่อนร่วมทีม!
+  // 6. ส้อมเสียงยาว สกิล 1 "ปรับคลื่น" — ฟื้นพลังตัวเองและเพื่อนร่วมทีม (สเกลตาม INT และสายอาชีพ)!
   if (spec.healPartyAmount) {
+    const healAmt = spec.healPartyAmount + derivedSpecial.healBonus;
     let totalHealed = 0;
     for (const ally of state.players) {
       if (Math.hypot(ally.x - p.x, ally.z - p.z) <= spec.reach) {
         const before = ally.hp;
-        ally.hp = Math.min(ally.maxHp, ally.hp + spec.healPartyAmount);
+        ally.hp = Math.min(ally.maxHp, ally.hp + healAmt);
         totalHealed += Math.max(10, ally.hp - before); // นับคะแนนช่วยเหลือแม้เพื่อนเลือดใกล้เต็ม
       }
     }
     if (inCombatZone) p.contribution.healing += totalHealed;
-    state.events.push({ type: 'partyHeal', actorId: p.id, x: p.x, z: p.z, amount: spec.healPartyAmount, radius: spec.reach });
+    state.events.push({ type: 'partyHeal', actorId: p.id, x: p.x, z: p.z, amount: healAmt, radius: spec.reach });
   }
 
   // 7. ส้อมเสียงยาว สกิล 2 "ตัดสัญญาณ" — ล้างชะงัก + ฟื้นกำลังและเกราะคลื่นบางๆ ให้เพื่อนในวง
@@ -629,11 +759,12 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
 
   // 8. ส้อมเสียงยาว สกิล 4 "ประสาน" / โล่ป้อม — แจกโล่คลื่นให้ทุกคนในวง!
   if (spec.partyShieldAmount && spec.partyShieldDuration) {
+    const shieldAmt = spec.partyShieldAmount + Math.floor(derivedSpecial.healBonus * 0.7);
     for (const ally of state.players) {
       if (Math.hypot(ally.x - p.x, ally.z - p.z) <= spec.reach) {
-        ally.shieldHp = Math.max(ally.shieldHp, spec.partyShieldAmount);
+        ally.shieldHp = Math.max(ally.shieldHp, shieldAmt);
         ally.shieldTimer = Math.max(ally.shieldTimer, spec.partyShieldDuration);
-        if (inCombatZone) p.contribution.healing += spec.partyShieldAmount;
+        if (inCombatZone) p.contribution.healing += shieldAmt;
       }
     }
     state.events.push({
@@ -641,7 +772,7 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
       actorId: p.id,
       x: p.x,
       z: p.z,
-      amount: spec.partyShieldAmount,
+      amount: shieldAmt,
       radius: spec.reach
     });
   }
@@ -652,6 +783,9 @@ export function stepPlayerCombat(state: WorldState, p: PlayerState, dt: number):
   if (p.skill2Cd > 0) p.skill2Cd = Math.max(0, p.skill2Cd - dt);
   if (p.skill3Cd > 0) p.skill3Cd = Math.max(0, p.skill3Cd - dt);
   if (p.skill4Cd > 0) p.skill4Cd = Math.max(0, p.skill4Cd - dt);
+  if (p.potionCd > 0) p.potionCd = Math.max(0, p.potionCd - dt);
+  if (p.gatherCd > 0) p.gatherCd = Math.max(0, p.gatherCd - dt);
+  if (p.warpCd > 0) p.warpCd = Math.max(0, p.warpCd - dt);
 
   if (p.parryTimer > 0) p.parryTimer = Math.max(0, p.parryTimer - dt);
   if (p.guardTimer > 0) p.guardTimer = Math.max(0, p.guardTimer - dt);
@@ -810,10 +944,8 @@ export function stepPlayerCombat(state: WorldState, p: PlayerState, dt: number):
         if (!inHitbox) continue;
 
         atk.hitIds.push(enemy.id);
-        const firstHit = !atk.hitLanded;
-        atk.hitLanded = true;
 
-        applyDamageToEnemy(state, p, enemy, atk.damage, cx, cz, {
+        const hitConnected = applyDamageToEnemy(state, p, enemy, atk.damage, cx, cz, {
           pushBack: atk.pushBack,
           pullInward: isSecondSweep ? atk.spec.pullInward : 0,
           heavy: atk.heavy,
@@ -824,6 +956,10 @@ export function stepPlayerCombat(state: WorldState, p: PlayerState, dt: number):
           weakenRatio: atk.spec.weakenRatio,
           weakenDuration: atk.spec.weakenDuration
         });
+
+        if (!hitConnected) continue;
+        const firstHit = !atk.hitLanded;
+        atk.hitLanded = true;
 
         if (firstHit && atk.heavy) {
           p.localHitstopTimer = LOCAL_HEAVY_HITSTOP_SEC;
@@ -965,6 +1101,16 @@ export function applyDamageToPlayer(
   sourceEnemy?: EnemyState
 ): void {
   if (target.dashIframeTimer > 0) return;
+
+  const derivedTarget = getDerivedStats(target);
+
+  // 0. หลบหลีกตามค่า DEX/ตำรา (Evasion vs Enemy Accuracy)
+  const enemyAcc = sourceEnemy?.accuracy ?? 6;
+  const dodgeChance = Math.max(0, Math.min(0.4, (derivedTarget.evasion - enemyAcc) / 100));
+  if (dodgeChance > 0 && target.parryTimer <= 0 && nextWorldRandom(state) < dodgeChance) {
+    state.events.push({ type: 'playerDodge', playerId: target.id, x: target.x, z: target.z });
+    return;
+  }
 
   // 1. รับแล้วคืน (กระบอง สกิล 3): ถ้ารับทันภายใน 0.6 วิ สวนกลับ + คืนกำลัง +30 และไม่เสียเลือด!
   if (target.parryTimer > 0) {

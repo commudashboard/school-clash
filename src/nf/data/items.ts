@@ -358,9 +358,93 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
     hasBackpack: true
   },
 
+  // ===== ยาฟื้นพลัง & ตำราเรียนสกิล (Consumables & Skill Books) =====
+  potion_hp_sm: {
+    id: 'potion_hp_sm',
+    nameTh: 'น้ำเกลือแร่ฟื้นพลัง',
+    descTh: 'กดใช้ [R] ฟื้นฟู +55 HP ทันที (คูลดาวน์ 1.5 วิ)',
+    category: 'consumable',
+    rarity: 'common',
+    price: 35,
+    sellPrice: 15,
+    healHp: 55
+  },
+  potion_hp_lg: {
+    id: 'potion_hp_lg',
+    nameTh: 'เซรุ่มคลื่นเข้มข้น',
+    descTh: 'กดใช้ [R] ฟื้นฟู +160 HP ทันที เหมาะกับท่าเรือและชานชาลา',
+    category: 'consumable',
+    rarity: 'rare',
+    price: 95,
+    sellPrice: 45,
+    healHp: 160
+  },
+  potion_stamina: {
+    id: 'potion_stamina',
+    nameTh: 'กาแฟเย็นสถานี',
+    descTh: 'กดใช้ [T] เติมกำลัง +55 ST ทันทีสำหรับรัวสกิลและพุ่งหลบ',
+    category: 'consumable',
+    rarity: 'common',
+    price: 30,
+    sellPrice: 12,
+    restoreStamina: 55
+  },
+  potion_elixir: {
+    id: 'potion_elixir',
+    nameTh: 'ชุดปฐมพยาบาลภาคสนาม',
+    descTh: 'ฟื้นฟูทั้ง +120 HP และ +60 กำลังพร้อมกันในครั้งเดียว',
+    category: 'consumable',
+    rarity: 'epic',
+    price: 130,
+    sellPrice: 60,
+    healHp: 120,
+    restoreStamina: 60
+  },
+  book_crit_focus: {
+    id: 'book_crit_focus',
+    nameTh: 'ตำราจุดตายคลื่น',
+    descTh: 'เรียนถาวร: โอกาสคริติคอล +7% และความแรงคริติคอล +15%',
+    category: 'book',
+    rarity: 'epic',
+    price: 280,
+    sellPrice: 120,
+    bookBonusTh: 'คริ +7% · แรงคริ +15%'
+  },
+  book_evasion_step: {
+    id: 'book_evasion_step',
+    nameTh: 'ตำราก้าวเงาหลบหลีก',
+    descTh: 'เรียนถาวร: หลบหลีก +12 และความแม่นยำ +10',
+    category: 'book',
+    rarity: 'epic',
+    price: 280,
+    sellPrice: 120,
+    bookBonusTh: 'หลบหลีก +12 · แม่นยำ +10'
+  },
+  book_wave_mastery: {
+    id: 'book_wave_mastery',
+    nameTh: 'ตำราขยายคลื่นสกิล',
+    descTh: 'เรียนถาวร: พลังสกิล +14 และกำลังสูงสุด +20',
+    category: 'book',
+    rarity: 'epic',
+    price: 320,
+    sellPrice: 140,
+    bookBonusTh: 'พลังสกิล +14 · กำลัง +20'
+  },
+  book_iron_guard: {
+    id: 'book_iron_guard',
+    nameTh: 'ตำราเกราะเหล็กกล้า',
+    descTh: 'เรียนถาวร: ป้องกัน +8 และพลังชีวิตสูงสุด +90',
+    category: 'book',
+    rarity: 'epic',
+    price: 320,
+    sellPrice: 140,
+    bookBonusTh: 'ป้องกัน +8 · HP +90'
+  },
+
   // ===== วัตถุดิบ & ไอเทมภารกิจ =====
   signal_core: {
     id: 'signal_core', nameTh: 'แกนสัญญาณ', category: 'material', rarity: 'rare',
+    price: 120, sellPrice: 45,
     descTh: 'เก็บจากศัตรูเกราะหนัก บอส และผู้เฝ้าชานชาลา ใช้ร่วมกับเศษโลหะที่เมนู I'
   },
   scrap_metal: {
@@ -368,7 +452,9 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
     nameTh: 'เศษโลหะ',
     descTh: 'ชิ้นส่วนเหล็กจากเงาค้าง สะสมครบ 5 ชิ้นให้ลุงเมฆเสริมกระบองครั้งแรกได้แน่นอน',
     category: 'material',
-    rarity: 'common'
+    rarity: 'common',
+    price: 25,
+    sellPrice: 10
   },
   boss_tape: {
     id: 'boss_tape',
@@ -378,6 +464,37 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
     rarity: 'epic'
   }
 };
+
+export const SHOP_ITEM_IDS: readonly string[] = [
+  'potion_hp_sm',
+  'potion_stamina',
+  'potion_hp_lg',
+  'potion_elixir',
+  'signal_core',
+  'book_crit_focus',
+  'book_evasion_step',
+  'book_wave_mastery',
+  'book_iron_guard',
+  'shoes_work_boots',
+  'top_bridge_elite',
+  'bottom_pier_waders',
+  'back_signal_pack'
+];
+
+export function getItemBuyPrice(itemId: string): number {
+  const def = ITEM_CATALOG[itemId];
+  if (!def) return 0;
+  if (typeof def.price === 'number') return def.price;
+  if (def.category === 'equipment') return def.rarity === 'epic' ? 420 : def.rarity === 'rare' ? 220 : 90;
+  return 0;
+}
+
+export function getItemSellPrice(itemId: string): number {
+  const def = ITEM_CATALOG[itemId];
+  if (!def || def.category === 'quest') return 0;
+  if (typeof def.sellPrice === 'number') return def.sellPrice;
+  return Math.max(8, Math.floor(getItemBuyPrice(itemId) * 0.45));
+}
 
 export function getItemDef(itemId: string): ItemDef | undefined {
   return ITEM_CATALOG[itemId];

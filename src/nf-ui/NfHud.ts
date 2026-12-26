@@ -4,10 +4,11 @@
 
 import { getZoneAt, getZoneNameTh, WORLD_NPCS } from '../nf/data/mapData';
 import { getQuestObjective } from '../nf/data/quests';
-import { LEVEL_CAP, skillCooldown } from '../nf/training';
+import { getClassTitle, LEVEL_CAP, skillCooldown } from '../nf/training';
 import { getWeaponKit } from '../nf/data/weapons';
 import type { NetStatus } from '../nf/netClient';
 import { getItemQty } from '../nf/progression';
+import { formatKeyCode, type ControlsConfig, type SkillSlotNum } from './keybinds';
 import type { WorldState } from '../nf/types';
 
 export interface HudActions {
@@ -15,8 +16,13 @@ export interface HudActions {
   onUseSkill: (slot: 1 | 2 | 3 | 4) => void;
   onDash: () => void;
   onTriggerTrace: () => void;
+  onUseQuickHpPotion: () => void;
+  onUseQuickStPotion: () => void;
+  onGatherPull: () => void;
+  onReorderHotbar: (fromIndex: number, toIndex: number) => void;
+  getControls: () => ControlsConfig;
   onInteract: () => void;
-  onTogglePanel: (panel: 'inventory' | 'skills' | 'map' | 'coop') => void;
+  onTogglePanel: (panel: 'inventory' | 'skills' | 'map' | 'coop' | 'controls') => void;
   onSendChat: (text: string) => void;
   onToggleShake: () => void;
   onToggleMute: () => boolean;
@@ -44,7 +50,21 @@ export class NfHud {
   private radioEl!: HTMLElement;
   private interactEl!: HTMLElement;
   private atkNameEl!: HTMLElement;
-  private skillBtns: Array<{ btn: HTMLButtonElement; nameEl: HTMLElement; costEl: HTMLElement; cdEl: HTMLElement }> = [];
+  private atkKeyEl!: HTMLElement;
+  private dashKeyEl!: HTMLElement;
+  private qKeyEl!: HTMLElement;
+  private skillBtns: Array<{ btn: HTMLButtonElement; keyEl: HTMLElement; nameEl: HTMLElement; costEl: HTMLElement; cdEl: HTMLElement }> = [];
+  private hpPotBtn!: HTMLButtonElement;
+  private hpPotKeyEl!: HTMLElement;
+  private hpPotQtyEl!: HTMLElement;
+  private stPotBtn!: HTMLButtonElement;
+  private stPotKeyEl!: HTMLElement;
+  private stPotQtyEl!: HTMLElement;
+  private gatherBtn!: HTMLButtonElement;
+  private gatherKeyEl!: HTMLElement;
+  private gatherCdEl!: HTMLElement;
+  private creditsEl!: HTMLElement;
+  private classEl!: HTMLElement;
   private qBtn!: HTMLButtonElement;
   private qStateEl!: HTMLElement;
   private spBadgeEl!: HTMLElement;
@@ -52,6 +72,7 @@ export class NfHud {
   private skBtn!: HTMLButtonElement;
   private mapBtn!: HTMLButtonElement;
   private coopBtn!: HTMLButtonElement;
+  private ctrlBtn!: HTMLButtonElement;
   private shakeBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
   private toastWrapEl!: HTMLElement;
@@ -76,6 +97,10 @@ export class NfHud {
         <div class="nf-hero-head">
           <span class="nf-hero-name" data-el="name">กานต์</span>
           <span class="nf-lv-pill" data-el="lv">LV 1</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:#93c5fd;margin:-2px 0 5px;">
+          <span data-el="class-title">นักสู้ประชิด</span>
+          <span style="color:#facc15;font-weight:700;" data-el="credits">💰 120 ₡</span>
         </div>
         <div class="nf-bar">
           <div class="nf-bar-fill hp" data-el="hp-fill" style="width:100%"></div>
@@ -123,6 +148,7 @@ export class NfHud {
         <button class="nf-tool-btn" data-el="btn-sk">⚡ ทักษะ [K]<span class="nf-badge-dot" data-el="sp-badge" style="display:none">0</span></button>
         <button class="nf-tool-btn" data-el="btn-map">🗺️ แผนที่ [M]</button>
         <button class="nf-tool-btn" data-el="btn-coop">👥 ปาร์ตี้ [P]</button>
+        <button class="nf-tool-btn" data-el="btn-ctrl" title="ตั้งค่าปุ่มควบคุม">⚙️</button>
         <button class="nf-tool-btn" data-el="btn-shake" title="เปิด/ปิดกล้องสั่น">📳</button>
         <button class="nf-tool-btn" data-el="btn-mute" title="เปิด/ปิดเสียง">${initialMuted ? '🔇' : '🔊'}</button>
         <button class="nf-tool-btn" data-el="btn-save" title="บันทึกเกมในเครื่อง">💾</button>
@@ -134,33 +160,49 @@ export class NfHud {
         <button class="nf-interact-pill hidden" data-el="interact">[F] โต้ตอบ</button>
         <div class="nf-hotbar">
           <button class="nf-skill-btn" data-el="btn-atk">
-            <span class="nf-key-tag">J / คลิก</span>
+            <span class="nf-key-tag" data-el="atk-key">J / คลิก</span>
             <span class="nf-skill-name" data-el="atk-name">กระบอง 3 จังหวะ</span>
             <span class="nf-skill-cost">ยืนตี · แทรก 1–4</span>
           </button>
-          ${[1, 2, 3, 4]
+          ${[0, 1, 2, 3]
             .map(
-              (n) => `
-          <button class="nf-skill-btn" data-el="btn-s${n}">
-            <span class="nf-key-tag">${n}</span>
-            <span class="nf-skill-name" data-el="s${n}-name">สกิล ${n}</span>
-            <span class="nf-skill-cost" data-el="s${n}-cost">15 กำลัง</span>
-            <div class="nf-cd-mask hidden" data-el="s${n}-cd"></div>
+              (idx) => `
+          <button class="nf-skill-btn" data-el="btn-s${idx + 1}" draggable="true" title="ลากสลับช่องสกิลได้">
+            <span class="nf-key-tag" data-el="s${idx + 1}-key">${idx + 1}</span>
+            <span class="nf-skill-name" data-el="s${idx + 1}-name">สกิล ${idx + 1}</span>
+            <span class="nf-skill-cost" data-el="s${idx + 1}-cost">15 กำลัง</span>
+            <div class="nf-cd-mask hidden" data-el="s${idx + 1}-cd"></div>
           </button>`
             )
             .join('')}
           <button class="nf-skill-btn" data-el="btn-dash">
-            <span class="nf-key-tag">SPACE</span>
+            <span class="nf-key-tag" data-el="dash-key">SPACE</span>
             <span class="nf-skill-name">พุ่งหลบ</span>
             <span class="nf-skill-cost">20 กำลัง · อมตะ</span>
           </button>
           <button class="nf-skill-btn" data-el="btn-q">
-            <span class="nf-key-tag">Q</span>
+            <span class="nf-key-tag" data-el="q-key">Q</span>
             <span class="nf-skill-name">รอยเสียง</span>
             <span class="nf-skill-cost" data-el="q-state">ไม่มีรอย</span>
           </button>
+          <button class="nf-skill-btn" data-el="btn-gather">
+            <span class="nf-key-tag" data-el="gather-key">G</span>
+            <span class="nf-skill-name">รวบมอน</span>
+            <span class="nf-skill-cost">12m · 8s</span>
+            <div class="nf-cd-mask hidden" data-el="gather-cd"></div>
+          </button>
+          <button class="nf-skill-btn" data-el="btn-hp-pot">
+            <span class="nf-key-tag" data-el="hp-pot-key">R</span>
+            <span class="nf-skill-name">ยา HP</span>
+            <span class="nf-skill-cost" data-el="hp-pot-qty">×3</span>
+          </button>
+          <button class="nf-skill-btn" data-el="btn-st-pot">
+            <span class="nf-key-tag" data-el="st-pot-key">T</span>
+            <span class="nf-skill-name">ยากำลัง</span>
+            <span class="nf-skill-cost" data-el="st-pot-qty">×2</span>
+          </button>
         </div>
-        <div class="nf-controls-note">คลิกพื้น/WASD · ล้อเมาส์หมุน/ซูม · 1–4 สกิล · Q รอยเสียง · I เปลี่ยนอาวุธ 4 สาย/ชุด 3D · P ปาร์ตี้ Co-op</div>
+        <div class="nf-controls-note">คลิก/WASD · ลากสกิล 1–4 สลับช่องได้ · G รวบมอน · R/T ยา · Q รอยเสียง · I กระเป๋า · K อาชีพ/สเตตัส · M วาร์ป · ⚙️ ปุ่ม</div>
       </div>
     `;
 
@@ -185,6 +227,20 @@ export class NfHud {
     this.radioEl = q('radio');
     this.interactEl = q('interact');
     this.atkNameEl = q('atk-name');
+    this.atkKeyEl = q('atk-key');
+    this.dashKeyEl = q('dash-key');
+    this.qKeyEl = q('q-key');
+    this.hpPotBtn = q('btn-hp-pot');
+    this.hpPotKeyEl = q('hp-pot-key');
+    this.hpPotQtyEl = q('hp-pot-qty');
+    this.stPotBtn = q('btn-st-pot');
+    this.stPotKeyEl = q('st-pot-key');
+    this.stPotQtyEl = q('st-pot-qty');
+    this.gatherBtn = q('btn-gather');
+    this.gatherKeyEl = q('gather-key');
+    this.gatherCdEl = q('gather-cd');
+    this.creditsEl = q('credits');
+    this.classEl = q('class-title');
     this.qBtn = q('btn-q');
     this.qStateEl = q('q-state');
     this.spBadgeEl = q('sp-badge');
@@ -192,29 +248,56 @@ export class NfHud {
     this.skBtn = q('btn-sk');
     this.mapBtn = q('btn-map');
     this.coopBtn = q('btn-coop');
+    this.ctrlBtn = q('btn-ctrl');
     this.shakeBtn = q('btn-shake');
     this.muteBtn = q('btn-mute');
     this.toastWrapEl = q('toasts');
 
-    for (const slot of [1, 2, 3, 4] as const) {
-      const btn = q<HTMLButtonElement>(`btn-s${slot}`);
-      btn.addEventListener('click', () => this.actions.onUseSkill(slot));
+    let dragFromIndex: number | null = null;
+    for (let idx = 0; idx < 4; idx++) {
+      const btn = q<HTMLButtonElement>(`btn-s${idx + 1}`);
+      btn.addEventListener('click', () => {
+        const order = this.actions.getControls().hotbarOrder;
+        this.actions.onUseSkill(order[idx]);
+      });
+      btn.addEventListener('dragstart', (e) => {
+        dragFromIndex = idx;
+        e.dataTransfer?.setData('text/plain', String(idx));
+      });
+      btn.addEventListener('dragend', () => {
+        dragFromIndex = null;
+      });
+      btn.addEventListener('dragover', (e) => {
+        e.preventDefault();
+      });
+      btn.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (dragFromIndex !== null && dragFromIndex !== idx) {
+          this.actions.onReorderHotbar(dragFromIndex, idx);
+        }
+        dragFromIndex = null;
+      });
       this.skillBtns.push({
         btn,
-        nameEl: q(`s${slot}-name`),
-        costEl: q(`s${slot}-cost`),
-        cdEl: q(`s${slot}-cd`)
+        keyEl: q(`s${idx + 1}-key`),
+        nameEl: q(`s${idx + 1}-name`),
+        costEl: q(`s${idx + 1}-cost`),
+        cdEl: q(`s${idx + 1}-cd`)
       });
     }
 
     q('btn-atk').addEventListener('click', () => this.actions.onBasicAttack());
     q('btn-dash').addEventListener('click', () => this.actions.onDash());
     this.qBtn.addEventListener('click', () => this.actions.onTriggerTrace());
+    this.hpPotBtn.addEventListener('click', () => this.actions.onUseQuickHpPotion());
+    this.stPotBtn.addEventListener('click', () => this.actions.onUseQuickStPotion());
+    this.gatherBtn.addEventListener('click', () => this.actions.onGatherPull());
     this.interactEl.addEventListener('click', () => this.actions.onInteract());
     this.invBtn.addEventListener('click', () => this.actions.onTogglePanel('inventory'));
     this.skBtn.addEventListener('click', () => this.actions.onTogglePanel('skills'));
     this.mapBtn.addEventListener('click', () => this.actions.onTogglePanel('map'));
     this.coopBtn.addEventListener('click', () => this.actions.onTogglePanel('coop'));
+    this.ctrlBtn.addEventListener('click', () => this.actions.onTogglePanel('controls'));
     this.shakeBtn.addEventListener('click', () => this.actions.onToggleShake());
     this.muteBtn.addEventListener('click', () => {
       const muted = this.actions.onToggleMute();
@@ -262,6 +345,8 @@ export class NfHud {
     const p = state.player;
     this.nameEl.textContent = p.name;
     this.lvEl.textContent = `LV ${p.level}`;
+    this.classEl.textContent = getClassTitle(p);
+    this.creditsEl.textContent = `💰 ${p.credits} ₡`;
 
     this.hpFillEl.style.width = `${Math.max(0, Math.min(100, (p.hp / Math.max(1, p.maxHp)) * 100))}%`;
     this.hpTxtEl.textContent = p.shieldHp > 0
@@ -284,23 +369,41 @@ export class NfHud {
       this.zoneEl.textContent = `📍 ${getZoneNameTh(zone)}`;
     }
 
-    this.questEl.textContent = `🎯 ${getQuestObjective(state.questStage, getItemQty(state, 'scrap_metal'), state.flags.breakerFlipped)}`;
+    this.questEl.textContent = `🎯 ${getQuestObjective(
+      state.questStage,
+      getItemQty(state, 'scrap_metal'),
+      state.flags.breakerFlipped,
+      state.flags.pierQuestStage,
+      state.flags.pierSmugglersKilled,
+      state.flags.pierBossDefeated
+    )}`;
 
-    // อัปเดตชื่อสกิล 1–4 บน Hotbar อัตโนมัติเมื่อสลับอาวุธทั้ง 4 สาย!
-    const wSig = `${p.weaponKind}:${p.sweepMod}:${p.training.paths[p.weaponKind].mask}`;
+    // อัปเดตชื่อสกิล 1–4 และปุ่มควบคุมบน Hotbar (รองรับการลากสลับช่องและการตั้งปุ่มเอง!)
+    const ctrl = this.actions.getControls();
+    const wSig = `${p.weaponKind}:${p.sweepMod}:${p.training.paths[p.weaponKind].mask}:${p.training.jobs[p.weaponKind].tier}:${ctrl.hotbarOrder.join(',')}:${Object.values(ctrl.keys).join(',')}`;
     if (wSig !== this.lastWeaponSig) {
       this.lastWeaponSig = wSig;
       const kit = getWeaponKit(p.weaponKind, p.sweepMod);
       this.atkNameEl.textContent = kit.nameTh;
-      kit.skills.forEach((sp, i) => {
+      this.atkKeyEl.textContent = `${formatKeyCode(ctrl.keys.attack)} / คลิก`;
+      this.dashKeyEl.textContent = formatKeyCode(ctrl.keys.dash);
+      this.qKeyEl.textContent = formatKeyCode(ctrl.keys.trace);
+      this.gatherKeyEl.textContent = formatKeyCode(ctrl.keys.gatherPull);
+      this.hpPotKeyEl.textContent = formatKeyCode(ctrl.keys.potionHp);
+      this.stPotKeyEl.textContent = formatKeyCode(ctrl.keys.potionStamina);
+      const keyActions = ['skill1', 'skill2', 'skill3', 'skill4'] as const;
+      ctrl.hotbarOrder.forEach((skillNum: SkillSlotNum, i) => {
+        const sp = kit.skills[skillNum - 1];
+        this.skillBtns[i].keyEl.textContent = formatKeyCode(ctrl.keys[keyActions[i]]);
         this.skillBtns[i].nameEl.textContent = sp.nameTh;
-        this.skillBtns[i].costEl.textContent = `${sp.staminaCost} ST · ${skillCooldown(p,sp.cooldown)}s`;
+        this.skillBtns[i].costEl.textContent = `${sp.staminaCost} ST · ${skillCooldown(p, sp.cooldown)}s`;
       });
     }
 
-    // คูลดาวน์สกิล 1–4
-    const cds = [p.skill1Cd, p.skill2Cd, p.skill3Cd, p.skill4Cd];
-    cds.forEach((cd, i) => {
+    // คูลดาวน์สกิล 1–4 ตามลำดับช่องที่ลากจัดวางไว้
+    const cdsBySkill = [p.skill1Cd, p.skill2Cd, p.skill3Cd, p.skill4Cd];
+    ctrl.hotbarOrder.forEach((skillNum, i) => {
+      const cd = cdsBySkill[skillNum - 1];
       const slotUi = this.skillBtns[i];
       if (cd > 0.05) {
         slotUi.btn.classList.add('on-cd');
@@ -312,11 +415,29 @@ export class NfHud {
       }
     });
 
+    // คูลดาวน์รวบมอน & จำนวนยาด่วน
+    if (p.gatherCd > 0.05) {
+      this.gatherBtn.classList.add('on-cd');
+      this.gatherCdEl.classList.remove('hidden');
+      this.gatherCdEl.textContent = p.gatherCd.toFixed(1);
+    } else {
+      this.gatherBtn.classList.remove('on-cd');
+      this.gatherCdEl.classList.add('hidden');
+    }
+    const hpPotTotal =
+      getItemQty(state, 'potion_hp_sm', p) + getItemQty(state, 'potion_hp_lg', p) + getItemQty(state, 'potion_elixir', p);
+    const stPotTotal = getItemQty(state, 'potion_stamina', p) + getItemQty(state, 'potion_elixir', p);
+    this.hpPotQtyEl.textContent = p.potionCd > 0.05 ? `${p.potionCd.toFixed(1)}s` : `×${hpPotTotal}`;
+    this.stPotQtyEl.textContent = p.potionCd > 0.05 ? `${p.potionCd.toFixed(1)}s` : `×${stPotTotal}`;
+    this.hpPotBtn.classList.toggle('on-cd', p.potionCd > 0.05 || hpPotTotal <= 0);
+    this.stPotBtn.classList.toggle('on-cd', p.potionCd > 0.05 || stPotTotal <= 0);
+
     // ปุ่ม Toolbar
     this.invBtn.classList.toggle('active', activePanel === 'inventory');
     this.skBtn.classList.toggle('active', activePanel === 'skills');
     this.mapBtn.classList.toggle('active', activePanel === 'map');
     this.coopBtn.classList.toggle('active', activePanel === 'coop');
+    this.ctrlBtn.classList.toggle('active', activePanel === 'controls');
     this.coopBtn.textContent = net.connected ? `🟢 ห้อง ${net.roomCode} (${state.players.length}/8)` : 'ลานวิทยุ [P]';
     this.shakeBtn.textContent = state.screenShakeEnabled ? '📳' : '📴';
 
@@ -411,8 +532,10 @@ export class NfHud {
     if (shownEnemy) {
       this.targetBoxEl.classList.remove('hidden');
       const phaseTag = shownEnemy.archetype === 'boss_stationmaster' ? ` (เฟส ${shownEnemy.bossPhase})` : '';
+      const tierTag = shownEnemy.tier === 'rare' ? ' [RARE]' : shownEnemy.tier === 'elite' ? ' [ELITE]' : shownEnemy.tier === 'boss' ? ' [BOSS]' : '';
+      const lvTag = shownEnemy.archetype !== 'dummy' ? `LV.${shownEnemy.level} ` : '';
       const approaching = p.autoAttackTarget && p.targetEnemyId === shownEnemy.id && p.path.length > 0;
-      this.targetNameEl.textContent = `${shownEnemy.nameTh}${phaseTag}${approaching ? ' · กำลังเข้าระยะ' : ''}`;
+      this.targetNameEl.textContent = `${lvTag}${shownEnemy.nameTh}${tierTag}${phaseTag}${approaching ? ' · กำลังเข้าระยะ' : ''}`;
       this.targetHpTxtEl.textContent = shownEnemy.archetype === 'dummy'
         ? 'หุ่นฝึกซ้อม'
         : `${Math.ceil(shownEnemy.hp)} / ${shownEnemy.maxHp}`;
@@ -440,15 +563,16 @@ export class NfHud {
       this.qStateEl.textContent = 'ไม่มีรอย';
     }
 
-    // ปุ่ม [F] โต้ตอบ/เก็บของ
+    // ปุ่มโต้ตอบ/เก็บของ (แสดงปุ่มตามที่ผู้ใช้ตั้งไว้ใน keybinds)
+    const interactKeyLabel = formatKeyCode(ctrl.keys.interact);
     const nearLoot = state.loot.find((l) => Math.hypot(l.x - p.x, l.z - p.z) <= 2.5);
     const nearNpc = WORLD_NPCS.find((n) => Math.hypot(n.x - p.x, n.z - p.z) <= n.interactRadius);
     if (nearLoot) {
       this.interactEl.classList.remove('hidden');
-      this.interactEl.textContent = `[F] เก็บไอเทมบนพื้น`;
+      this.interactEl.textContent = `[${interactKeyLabel}] เก็บไอเทมบนพื้น`;
     } else if (nearNpc) {
       this.interactEl.classList.remove('hidden');
-      this.interactEl.textContent = `[F] ${nearNpc.nameTh}`;
+      this.interactEl.textContent = `[${interactKeyLabel}] ${nearNpc.nameTh}`;
     } else {
       this.interactEl.classList.add('hidden');
     }

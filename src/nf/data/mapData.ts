@@ -163,7 +163,7 @@ export const WORLD_NPCS: readonly NpcDef[] = [
   {
     id: 'storage_locker',
     nameTh: 'ตู้ฝากของวิทยาลัย',
-    roleTh: 'เปิดกระเป๋าเปลี่ยนชุด 3D [I]',
+    roleTh: 'ฝาก–ถอนไอเทมส่วนตัว [F]',
     zone: 'courtyard',
     x: -15.6,
     z: 10.6,
@@ -181,5 +181,35 @@ export const WORLD_NPCS: readonly NpcDef[] = [
     facingAngle: 0,
     interactRadius: 2.8,
     kind: 'prop'
+  },
+  {
+    id: 'platform_switch_n',
+    nameTh: 'สวิตช์รางฝั่งเหนือ',
+    roleTh: 'สับพร้อมฝั่งใต้ภายใน 8 วิ เพื่อเปิดคลังสัญญาณ [F]',
+    zone: 'platform',
+    x: 84.5,
+    z: -8.5,
+    facingAngle: 0,
+    interactRadius: 2.6,
+    kind: 'breaker'
+  },
+  {
+    id: 'platform_switch_s',
+    nameTh: 'สวิตช์รางฝั่งใต้',
+    roleTh: 'สับพร้อมฝั่งเหนือภายใน 8 วิ เพื่อเปิดคลังสัญญาณ [F]',
+    zone: 'platform',
+    x: 84.5,
+    z: 8.5,
+    facingAngle: 0,
+    interactRadius: 2.6,
+    kind: 'breaker'
   }
 ];
+
+export const ZONE_WARP_POINTS: Record<ZoneId, { x: number; z: number; labelTh: string; minLevel: number }> = {
+  courtyard: { x: -8.5, z: 5.5, labelTh: '1. ลานวิทยุ (Safe)', minLevel: 1 },
+  market: { x: 6.2, z: 2.5, labelTh: '2. ตลาดใต้ราง (LV 1–15)', minLevel: 1 },
+  futsal: { x: 32.2, z: 0.0, labelTh: '3. สนามฟุตซอล (LV 15–30)', minLevel: 5 },
+  pier: { x: 54.5, z: -2.5, labelTh: '4. ท่าเรือศิลาเวหา (LV 25–55)', minLevel: 15 },
+  platform: { x: 80.5, z: 0.5, labelTh: '5. ชานชาลาร้าง (LV 55–100)', minLevel: 30 }
+};

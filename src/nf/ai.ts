@@ -299,14 +299,29 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
             duration: 0.45,
             damage: 0
           });
-        } else if (e.archetype === 'signal_guard') {
+        } else if (
+          e.archetype === 'signal_guard' ||
+          e.archetype === 'market_elite_bruiser' ||
+          e.archetype === 'pier_elite_captain' ||
+          e.archetype === 'platform_conductor_elite' ||
+          e.archetype === 'platform_phantom_rare'
+        ) {
           e.aiPhase = 'windup';
-          e.aiTimer = 0.85;
+          e.aiTimer = e.archetype === 'platform_phantom_rare' ? 0.85 : 0.78;
           e.currentTelegraphId = 'tg_' + state.nextEntityId++;
           state.telegraphs.push({
-            id: e.currentTelegraphId, sourceEnemyId:e.id, shape:'circle',
-            x:e.x, z:e.z, angle:0, length:0, width:0, radius:3.3,
-            elapsed:0, duration:e.aiTimer, damage:tpl.damage
+            id: e.currentTelegraphId,
+            sourceEnemyId: e.id,
+            shape: 'circle',
+            x: e.x,
+            z: e.z,
+            angle: 0,
+            length: 0,
+            width: 0,
+            radius: e.archetype === 'platform_phantom_rare' ? 4.0 : 3.4,
+            elapsed: 0,
+            duration: e.aiTimer,
+            damage: tpl.damage
           });
         } else if (e.archetype === 'welder' || e.archetype === 'pier_smuggler') {
           e.aiPhase = 'windup';

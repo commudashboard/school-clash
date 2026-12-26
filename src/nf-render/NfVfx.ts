@@ -142,9 +142,17 @@ export class NfVfxLayer {
         break;
       }
       case 'hit': {
-        const sparkColor = ev.blockedFront ? 0x94a3b8 : ev.isTraceReplay ? 0x38bdf8 : ev.material === 'metal' ? 0xfbbf24 : 0xf97316;
+        const sparkColor = ev.isCrit
+          ? 0xfacc15
+          : ev.blockedFront
+            ? 0x94a3b8
+            : ev.isTraceReplay
+              ? 0x38bdf8
+              : ev.material === 'metal'
+                ? 0xfbbf24
+                : 0xf97316;
         if (!isAllyEv || !allyVfxReduced) {
-          this.spawnSparks(ev.x, 1.15, ev.z, ev.heavy ? 14 : 7, sparkColor, ev.heavy ? 5.6 : 3.6);
+          this.spawnSparks(ev.x, 1.15, ev.z, ev.isCrit ? 18 : ev.heavy ? 14 : 7, sparkColor, ev.isCrit || ev.heavy ? 6.0 : 3.6);
         }
         const label = ev.blockedFront
           ? `${ev.damage} (กันหน้า)`
@@ -152,17 +160,46 @@ export class NfVfxLayer {
             ? `สะท้อน ${ev.damage}!`
             : ev.isTraceReplay
               ? `Q ${ev.damage}!`
-              : String(ev.damage);
+              : ev.isCrit
+                ? `CRIT ${ev.damage}!`
+                : String(ev.damage);
         const hex = ev.blockedFront
           ? '#cbd5e1'
           : ev.isReflect
             ? '#fb923c'
             : ev.isTraceReplay
               ? '#38bdf8'
-              : ev.heavy
-                ? '#facc15'
-                : '#ffffff';
-        this.spawnLabel(ev.x, 2.05, ev.z, label, hex, ev.heavy || ev.isTraceReplay || Boolean(ev.isReflect));
+              : ev.isCrit
+                ? '#fde047'
+                : ev.heavy
+                  ? '#facc15'
+                  : '#ffffff';
+        this.spawnLabel(ev.x, 2.05, ev.z, label, hex, Boolean(ev.isCrit || ev.heavy || ev.isTraceReplay || ev.isReflect));
+        break;
+      }
+      case 'attackMiss': {
+        this.spawnLabel(ev.x, 2.1, ev.z, 'พลาด!', '#94a3b8', false);
+        break;
+      }
+      case 'playerDodge': {
+        this.spawnRingWave(ev.x, ev.z, 1.3, 0x4ade80, 0.24, 0.72);
+        this.spawnLabel(ev.x, 2.25, ev.z, 'หลบได้!', '#4ade80', true);
+        break;
+      }
+      case 'gatherPull': {
+        this.spawnRingWave(ev.x, ev.z, ev.radius * 0.55, 0xfacc15, 0.42, 0.78 * allyDim);
+        this.spawnLabel(ev.x, 2.45, ev.z, ev.pulled > 0 ? `รวบมอน ×${ev.pulled}!` : 'คลื่นรวมมอน', '#facc15', true);
+        break;
+      }
+      case 'zoneWarp': {
+        this.spawnRingWave(ev.x, ev.z, 2.2, 0x38bdf8, 0.42, 0.88);
+        this.spawnSparks(ev.x, 1.0, ev.z, 16, 0x38bdf8, 4.8);
+        break;
+      }
+      case 'platformVaultOpened': {
+        this.spawnRingWave(ev.x, ev.z, 5.5, 0x4ade80, 0.6, 0.92);
+        this.spawnSparks(ev.x, 1.5, ev.z, 28, 0xfacc15, 7.2);
+        this.spawnLabel(ev.x, 2.8, ev.z, '🔓 เปิดคลังสัญญาณสำเร็จ!', '#4ade80', true);
         break;
       }
       case 'parryCounter': {

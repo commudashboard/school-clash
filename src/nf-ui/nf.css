@@ -329,11 +329,12 @@ html, body {
 .nf-hotbar {
   display: flex;
   align-items: stretch;
-  gap: 8px;
+  gap: 6px;
+  max-width: 96vw;
   background: var(--nf-panel);
   border: 1px solid var(--nf-panel-border);
   border-radius: 12px;
-  padding: 8px 10px;
+  padding: 7px 9px;
   pointer-events: auto;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
@@ -423,8 +424,8 @@ html, body {
 
 .nf-skill-btn {
   position: relative;
-  width: 86px;
-  height: 74px;
+  width: 80px;
+  height: 72px;
   border-radius: 8px;
   background: rgba(17, 25, 44, 0.95);
   border: 1px solid rgba(148, 163, 184, 0.3);

@@ -3,7 +3,7 @@
 
 import './nf-ui/nf.css';
 import { sfx, type BgmMode } from './audio/sfx';
-import { getZoneAt } from './nf/data/mapData';
+import { getZoneAt, WORLD_NPCS } from './nf/data/mapData';
 import { NfCoopClient, type NetStatus } from './nf/netClient';
 import {
   hasLocalSave,
@@ -14,7 +14,9 @@ import type { WorldCommand, WorldEvent, WorldState } from './nf/types';
 import { applyCommand, createWorldState, stepWorldFrame } from './nf/world';
 import { NfSceneRenderer } from './nf-render/NfScene';
 import { NfHud } from './nf-ui/NfHud';
-import { NfPanels } from './nf-ui/NfPanels';
+import { NfPanels, type ActivePanelKind } from './nf-ui/NfPanels';
+import { loadControls, saveControls, type ControlsConfig } from './nf-ui/keybinds';
+import { getItemQty } from './nf/progression';
 import { renderRace } from './nf-ui/Plaza';
 
 declare global {
@@ -23,7 +25,7 @@ declare global {
       getState: () => WorldState;
       dispatch: (cmd: WorldCommand) => void;
       teleport: (x: number, z: number) => void;
-      openPanel: (p: 'create' | 'inventory' | 'skills' | 'map' | 'coop' | null) => void;
+      openPanel: (p: ActivePanelKind) => void;
       createRoom: () => void;
       joinRoom: (code: string) => void;
       getNetStatus: () => NetStatus;
@@ -44,11 +46,27 @@ function playWorldEvents(events: readonly WorldEvent[], hud: NfHud, panels: NfPa
         break;
       case 'hit':
         if (ev.blockedFront || ev.material === 'metal') sfx.play('hitMetal');
-        else if (ev.heavy) sfx.play('hitHeavy');
+        else if (ev.isCrit || ev.heavy) sfx.play('hitHeavy');
         else sfx.play('hitFlesh');
-        if (ev.heavy && ev.actorId === state.player.id && state.screenShakeEnabled) {
+        if ((ev.isCrit || ev.heavy) && ev.actorId === state.player.id && state.screenShakeEnabled) {
           state.screenShake = Math.max(state.screenShake, 0.2);
         }
+        break;
+      case 'attackMiss':
+        sfx.play('whiff');
+        break;
+      case 'playerDodge':
+        sfx.play('dash');
+        break;
+      case 'gatherPull':
+        sfx.play('breaker');
+        break;
+      case 'zoneWarp':
+        sfx.play('radioChime');
+        break;
+      case 'platformVaultOpened':
+        sfx.play('levelUp');
+        shouldAutoSave = true;
         break;
       case 'parryCounter':
         sfx.play('shield');
@@ -189,6 +207,7 @@ async function bootstrap(): Promise<void> {
   }
 
   let started = false;
+  let controls: ControlsConfig = loadControls();
   const queuedCommands: WorldCommand[] = [];
   const pendingNetEvents: WorldEvent[] = [];
   const keys = new Set<string>();
@@ -199,18 +218,18 @@ async function bootstrap(): Promise<void> {
   let lastPanelSyncSig = '';
   const computePanelSig = (): string => {
     const p = state.player;
-    if (panels.activePanel === 'inventory') {
-      return JSON.stringify([p.equipment,p.inventory,p.training]);
+    if (panels.activePanel === 'inventory' || panels.activePanel === 'shop' || panels.activePanel === 'storage') {
+      return JSON.stringify([p.equipment, p.inventory, p.storage, p.credits, p.learnedBooks, p.training, p.potionCd > 0]);
     }
     if (panels.activePanel === 'skills') {
-      return JSON.stringify([p.weaponKind,p.level,p.statPoints,p.stats,p.sweepMod,p.training]);
+      return JSON.stringify([p.weaponKind, p.level, p.statPoints, p.stats, p.sweepMod, p.training, p.learnedBooks]);
     }
     if (panels.activePanel === 'coop') {
       return JSON.stringify([p.shareTraceWithParty, state.allyVfxReduced, p.equipment, p.inventory,
         state.players.map(pl => [pl.id, pl.name, pl.level, pl.weaponKind, pl.contribution])]);
     }
     if (panels.activePanel === 'map') {
-      return JSON.stringify([state.tideHigh,state.flags.breakerFlipped,state.flags.bossDefeated,state.flags.pierBossDefeated,
+      return JSON.stringify([state.tideHigh, state.flags.breakerFlipped, state.flags.bossDefeated, state.flags.pierBossDefeated, state.flags.pierQuestStage, p.level,
         state.players.map(pl=>[Math.round(pl.x),Math.round(pl.z)]),
         state.enemies.filter(e=>e.zone==='platform' && e.aiPhase!=='dead').map(e=>[e.id,Math.round(e.x),Math.round(e.z)])]);
     }
@@ -390,6 +409,52 @@ async function bootstrap(): Promise<void> {
       dispatchAction({ type: 'unequipBack' }, true);
       if (started && !coopClient.status.connected) saveWorldToLocalStorage(state);
     },
+    onUseConsumable: (itemId) => {
+      sfx.unlock();
+      sfx.play('heal');
+      dispatchAction({ type: 'useConsumable', itemId }, true);
+      if (started && !coopClient.status.connected) saveWorldToLocalStorage(state);
+    },
+    onBuyItem: (itemId, qty) => {
+      sfx.unlock();
+      sfx.play('pickup');
+      dispatchAction({ type: 'buyItem', itemId, qty }, true);
+      if (started && !coopClient.status.connected) saveWorldToLocalStorage(state);
+    },
+    onSellItem: (itemId, qty) => {
+      sfx.unlock();
+      sfx.play('click');
+      dispatchAction({ type: 'sellItem', itemId, qty }, true);
+      if (started && !coopClient.status.connected) saveWorldToLocalStorage(state);
+    },
+    onStorageDeposit: (itemId, qty) => {
+      sfx.unlock();
+      sfx.play('click');
+      dispatchAction({ type: 'storageDeposit', itemId, qty }, true);
+      if (started && !coopClient.status.connected) saveWorldToLocalStorage(state);
+    },
+    onStorageWithdraw: (itemId, qty) => {
+      sfx.unlock();
+      sfx.play('pickup');
+      dispatchAction({ type: 'storageWithdraw', itemId, qty }, true);
+      if (started && !coopClient.status.connected) saveWorldToLocalStorage(state);
+    },
+    onPromoteJob: (branch) => {
+      sfx.unlock();
+      sfx.play('levelUp');
+      dispatchAction({ type: 'promoteJob', branch }, true);
+      if (started && !coopClient.status.connected) saveWorldToLocalStorage(state);
+    },
+    onWarpZone: (zone) => {
+      sfx.unlock();
+      dispatchAction({ type: 'warpZone', zone }, true);
+    },
+    onUpdateControls: (cfg) => {
+      controls = cfg;
+      saveControls(cfg);
+      sfx.play('click');
+    },
+    getControls: () => controls,
     onRotateHero: () => {
       renderer.cameraCtrl.inspectionYawOffset += Math.PI * 0.25;
     },
@@ -457,6 +522,16 @@ async function bootstrap(): Promise<void> {
         panels.closeDialogue(state);
         panels.openPanel('coop', state, false);
         return;
+      } else if (kind === 'open_shop') {
+        panels.closeDialogue(state);
+        panels.openPanel('shop', state, false);
+        renderer.cameraCtrl.inspectionMode = false;
+        return;
+      } else if (kind === 'open_storage') {
+        panels.closeDialogue(state);
+        panels.openPanel('storage', state, false);
+        renderer.cameraCtrl.inspectionMode = false;
+        return;
       }
       panels.closeDialogue(state);
       if (!coopClient.status.connected) saveWorldToLocalStorage(state);
@@ -470,6 +545,42 @@ async function bootstrap(): Promise<void> {
       panels.closeDialogue(state);
     }
   });
+
+  const useQuickHpPotion = (): void => {
+    sfx.unlock();
+    const id =
+      getItemQty(state, 'potion_hp_sm') > 0
+        ? 'potion_hp_sm'
+        : getItemQty(state, 'potion_hp_lg') > 0
+          ? 'potion_hp_lg'
+          : getItemQty(state, 'potion_elixir') > 0
+            ? 'potion_elixir'
+            : null;
+    if (!id) {
+      sfx.play('denied');
+      hud.pushToast('ไม่มียาฟื้น HP ในกระเป๋า (แวะซื้อที่ร้านลุงเมฆหรือฝนได้!)');
+      return;
+    }
+    sfx.play('heal');
+    dispatchAction({ type: 'useConsumable', itemId: id }, true);
+  };
+
+  const useQuickStPotion = (): void => {
+    sfx.unlock();
+    const id =
+      getItemQty(state, 'potion_stamina') > 0
+        ? 'potion_stamina'
+        : getItemQty(state, 'potion_elixir') > 0
+          ? 'potion_elixir'
+          : null;
+    if (!id) {
+      sfx.play('denied');
+      hud.pushToast('ไม่มียาเติมกำลังในกระเป๋า');
+      return;
+    }
+    sfx.play('heal');
+    dispatchAction({ type: 'useConsumable', itemId: id }, true);
+  };
 
   const hud = new NfHud(
     hudRoot,
@@ -490,6 +601,23 @@ async function bootstrap(): Promise<void> {
         sfx.unlock();
         dispatchAction({ type: 'triggerTrace' });
       },
+      onUseQuickHpPotion: useQuickHpPotion,
+      onUseQuickStPotion: useQuickStPotion,
+      onGatherPull: () => {
+        sfx.unlock();
+        dispatchAction({ type: 'gatherPull' });
+      },
+      onReorderHotbar: (fromIdx, toIdx) => {
+        const nextOrder = [...controls.hotbarOrder] as ControlsConfig['hotbarOrder'];
+        const tmp = nextOrder[fromIdx];
+        nextOrder[fromIdx] = nextOrder[toIdx];
+        nextOrder[toIdx] = tmp;
+        controls = { keys: { ...controls.keys }, hotbarOrder: nextOrder };
+        saveControls(controls);
+        sfx.play('click');
+        hud.pushToast('สลับตำแหน่งช่องสกิลบน Hotbar แล้ว!');
+      },
+      getControls: () => controls,
       onInteract: () => {
         sfx.unlock();
         dispatchAction({ type: 'interact' });
@@ -595,8 +723,14 @@ async function bootstrap(): Promise<void> {
     if (!started) return;
     sfx.unlock();
 
+    if (panels.isCapturingKey()) {
+      e.preventDefault();
+      panels.consumeCapturedKey(e.code, state);
+      return;
+    }
+
     const code = e.code;
-    if (state.relay && ['KeyI', 'KeyK', 'KeyP', 'KeyM', 'KeyQ', 'Tab'].includes(code)) return;
+    if (state.relay && ['KeyI', 'KeyK', 'KeyP', 'KeyM', 'Tab', controls.keys.trace, controls.keys.potionHp, controls.keys.potionStamina, controls.keys.gatherPull].includes(code)) return;
     keys.add(code);
 
     if (code === 'Escape') {
@@ -643,26 +777,32 @@ async function bootstrap(): Promise<void> {
     if (code === 'Tab') {
       e.preventDefault();
       dispatchAction({ type: 'cycleTarget' });
-    } else if (code === 'KeyJ') {
+    } else if (code === controls.keys.attack) {
       dispatchAction({ type: 'basicAttack', aimAngle: cursorAimAngle });
-    } else if (code === 'Digit1') {
-      dispatchAction({ type: 'useSkill', slot: 1, aimAngle: cursorAimAngle });
-    } else if (code === 'Digit2') {
-      dispatchAction({ type: 'useSkill', slot: 2, aimAngle: cursorAimAngle });
-    } else if (code === 'Digit3') {
-      dispatchAction({ type: 'useSkill', slot: 3, aimAngle: cursorAimAngle });
-    } else if (code === 'Digit4') {
-      dispatchAction({ type: 'useSkill', slot: 4, aimAngle: cursorAimAngle });
-    } else if (code === 'Space') {
+    } else if (code === controls.keys.skill1) {
+      dispatchAction({ type: 'useSkill', slot: controls.hotbarOrder[0], aimAngle: cursorAimAngle });
+    } else if (code === controls.keys.skill2) {
+      dispatchAction({ type: 'useSkill', slot: controls.hotbarOrder[1], aimAngle: cursorAimAngle });
+    } else if (code === controls.keys.skill3) {
+      dispatchAction({ type: 'useSkill', slot: controls.hotbarOrder[2], aimAngle: cursorAimAngle });
+    } else if (code === controls.keys.skill4) {
+      dispatchAction({ type: 'useSkill', slot: controls.hotbarOrder[3], aimAngle: cursorAimAngle });
+    } else if (code === controls.keys.dash) {
       e.preventDefault();
       const inputR = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
       const inputF = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
       const worldDir = renderer.cameraCtrl.screenAxisToWorld(inputR, inputF);
       dispatchAction({ type: 'dash', dirX: worldDir.x, dirZ: worldDir.z });
-    } else if (code === 'KeyQ') {
+    } else if (code === controls.keys.trace) {
       dispatchAction({ type: 'triggerTrace' });
-    } else if (code === 'KeyF') {
+    } else if (code === controls.keys.interact) {
       dispatchAction({ type: 'interact' });
+    } else if (code === controls.keys.potionHp) {
+      useQuickHpPotion();
+    } else if (code === controls.keys.potionStamina) {
+      useQuickStPotion();
+    } else if (code === controls.keys.gatherPull) {
+      dispatchAction({ type: 'gatherPull' });
     }
   });
 
@@ -749,11 +889,30 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    if (!coopClient.status.connected && panels.activePanel==='map') {
+    // ปิดหน้าต่างร้านค้าหรือตู้ฝากของอัตโนมัติเมื่อผู้เล่นเดิน/วาร์ปห่างจากจุด NPC
+    if (panels.activePanel === 'shop') {
+      const nearShop = WORLD_NPCS.some(
+        (n) => (n.id === 'npc_mek' || n.id === 'npc_fon') && Math.hypot(n.x - state.player.x, n.z - state.player.z) <= n.interactRadius + 1.4
+      );
+      if (!nearShop) panels.openPanel(null, state, false);
+    } else if (panels.activePanel === 'storage') {
+      const locker = WORLD_NPCS.find((n) => n.id === 'storage_locker');
+      if (locker && Math.hypot(locker.x - state.player.x, locker.z - state.player.z) > locker.interactRadius + 1.4) {
+        panels.openPanel(null, state, false);
+      }
+    }
+
+    if (
+      !coopClient.status.connected &&
+      panels.activePanel &&
+      panels.activePanel !== 'create' &&
+      panels.activePanel !== 'controls' &&
+      !document.activeElement?.matches('input,textarea,select')
+    ) {
       const sig = computePanelSig();
-      if (sig!==lastPanelSyncSig) {
-        lastPanelSyncSig=sig;
-        panels.render(state,false);
+      if (sig !== lastPanelSyncSig) {
+        lastPanelSyncSig = sig;
+        panels.render(state, false);
       }
     }
     renderer.sync(state, events, dt);

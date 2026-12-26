@@ -1,6 +1,7 @@
 // ระบบบันทึกและโหลดความคืบหน้าในเครื่อง + เซิร์ฟเวอร์ (Version 1 compatible)
 
 import { syncPlayerDerivedCaps } from './combat';
+import { getItemDef } from './data/items';
 import { expFor, LEVEL_CAP, loadTraining, type Training } from './training';
 import type {
   AppearanceConfig,
@@ -30,6 +31,10 @@ export interface SavePayloadV1 {
   training?: Training;
   equipment: EquipmentLoadout;
   inventory: InventoryEntry[];
+  credits?: number;
+  storage?: InventoryEntry[];
+  learnedBooks?: string[];
+  claimedRewards?: string[];
   questStage: QuestStage;
   flags: WorldFlags;
   screenShakeEnabled: boolean;
@@ -54,6 +59,10 @@ export function serializeWorldSave(state: WorldState): string {
     training: p.training,
     equipment: { ...p.equipment },
     inventory: p.inventory.map((e) => ({ ...e })),
+    credits: p.credits,
+    storage: p.storage.map((e) => ({ ...e })),
+    learnedBooks: [...p.learnedBooks],
+    claimedRewards: [...p.claimedRewards],
     questStage: state.questStage,
     flags: {
       ...state.flags,
@@ -87,7 +96,8 @@ export function applySerializedSave(state: WorldState, rawJson: string): boolean
       p.stats = {
         power: Math.max(0, Math.floor(parsed.stats.power || 0)),
         agility: Math.max(0, Math.floor(parsed.stats.agility || 0)),
-        endurance: Math.max(0, Math.floor(parsed.stats.endurance || 0))
+        endurance: Math.max(0, Math.floor(parsed.stats.endurance || 0)),
+        intellect: Math.max(0, Math.floor((parsed.stats as Partial<PlayerStats>).intellect || 0))
       };
     }
     if (parsed.sweepMod === 'none' || parsed.sweepMod === 'wide_arc' || parsed.sweepMod === 'long_trace') {
@@ -101,14 +111,33 @@ export function applySerializedSave(state: WorldState, rawJson: string): boolean
     }
     if (Array.isArray(parsed.inventory)) {
       p.inventory = parsed.inventory
-        .filter((e) => e && typeof e.itemId === 'string' && typeof e.qty === 'number' && e.qty > 0)
+        .filter((e) => e && typeof e.itemId === 'string' && typeof e.qty === 'number' && Number.isFinite(e.qty) && Math.floor(e.qty) >= 1)
         .map((e) => ({ itemId: e.itemId, qty: Math.floor(e.qty) }));
-      // ให้เซฟเก่าจาก Phase 1 ได้รับอาวุธอีก 3 สายของ Phase 2 ในกระเป๋าอัตโนมัติด้วย!
-      for (const wId of ['weapon_rail_spike', 'weapon_wheel_shield', 'weapon_tuning_fork']) {
-        if (!p.inventory.some((e) => e.itemId === wId)) {
-          p.inventory.push({ itemId: wId, qty: 1 });
-        }
+    }
+    if (typeof parsed.credits === 'number' && Number.isFinite(parsed.credits) && parsed.credits >= 0) {
+      p.credits = Math.floor(parsed.credits);
+    }
+    if (Array.isArray(parsed.storage)) {
+      p.storage = parsed.storage
+        .filter((e) => e && typeof e.itemId === 'string' && typeof e.qty === 'number' && Number.isFinite(e.qty) && Math.floor(e.qty) >= 1)
+        .slice(0, 30)
+        .map((e) => ({ itemId: e.itemId, qty: Math.floor(e.qty) }));
+    }
+    // ให้เซฟเก่าจาก Phase 1 ได้รับอาวุธอีก 3 สายของ Phase 2 (เฉพาะที่ยังไม่อยู่ทั้งในกระเป๋าและตู้ฝากของ!)
+    for (const wId of ['weapon_rail_spike', 'weapon_wheel_shield', 'weapon_tuning_fork']) {
+      if (!p.inventory.some((e) => e.itemId === wId) && !p.storage.some((e) => e.itemId === wId)) {
+        p.inventory.push({ itemId: wId, qty: 1 });
       }
+    }
+    if (Array.isArray(parsed.learnedBooks)) {
+      p.learnedBooks = Array.from(
+        new Set(parsed.learnedBooks.filter((b): b is string => typeof b === 'string' && getItemDef(b)?.category === 'book'))
+      );
+    }
+    if (Array.isArray(parsed.claimedRewards)) {
+      p.claimedRewards = Array.from(
+        new Set(parsed.claimedRewards.filter((c): c is string => typeof c === 'string' && c.length <= 48))
+      );
     }
     if (parsed.questStage) {
       state.questStage = parsed.questStage;
@@ -117,8 +146,27 @@ export function applySerializedSave(state: WorldState, rawJson: string): boolean
       state.flags = {
         ...state.flags,
         ...parsed.flags,
+        pierQuestStage:
+          parsed.flags.pierQuestStage === 'hunt_smugglers' ||
+          parsed.flags.pierQuestStage === 'defeat_crane' ||
+          parsed.flags.pierQuestStage === 'done'
+            ? parsed.flags.pierQuestStage
+            : 'none',
+        pierSmugglersKilled: typeof parsed.flags.pierSmugglersKilled === 'number' ? Math.max(0, Math.floor(parsed.flags.pierSmugglersKilled)) : 0,
+        platformSwitchNTimer: 0,
+        platformSwitchSTimer: 0,
+        platformVaultClaimed: Boolean(parsed.flags.platformVaultClaimed),
         rewardedStages: Array.isArray(parsed.flags.rewardedStages) ? [...parsed.flags.rewardedStages] : []
       };
+    }
+    // ป้องกัน Softlock: หากปราบบอสแล้วแต่หลุดก่อนเก็บตลับเทป คืนตลับเทปให้อัตโนมัติเมื่อโหลดเซฟ
+    if (state.flags.bossDefeated && !state.flags.tapeDelivered && p.weaponUpgradeLevel < 2) {
+      if (!p.inventory.some((e) => e.itemId === 'boss_tape')) {
+        p.inventory.push({ itemId: 'boss_tape', qty: 1 });
+      }
+      if (state.questStage === 'defeat_boss') {
+        state.questStage = 'deliver_tape';
+      }
     }
     if (typeof parsed.screenShakeEnabled === 'boolean') {
       state.screenShakeEnabled = parsed.screenShakeEnabled;

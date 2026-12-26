@@ -2,12 +2,26 @@
 
 import { syncPlayerDerivedCaps } from './combat';
 import { ENEMY_TEMPLATES } from './data/enemies';
-import { getItemDef } from './data/items';
-import { PLAYER_RESPAWN, WORLD_NPCS } from './data/mapData';
+import { getItemBuyPrice, getItemDef, getItemSellPrice, SHOP_ITEM_IDS } from './data/items';
+import { getZoneAt, PLAYER_RESPAWN, WORLD_NPCS, ZONE_WARP_POINTS } from './data/mapData';
 import { QUEST_STAGES } from './data/quests';
-import type { EnemyState, PlayerState, PlayerStats, QuestStage, SkillModId, WorldState } from './types';
+import type { EnemyState, PlayerState, PlayerStats, QuestStage, SkillModId, WorldState, ZoneId } from './types';
 
-import { canLearn, expFor, forgeCost, FORGE_CAP, LEVEL_CAP, NODES, type Choice } from './training';
+import {
+  canLearn,
+  expFor,
+  forgeCost,
+  FORGE_CAP,
+  getClassTitle,
+  JOB_PROMOTIONS,
+  JOB_TIER2_KILLS,
+  JOB_TIER2_LEVEL,
+  JOB_TIER3_KILLS,
+  JOB_TIER3_LEVEL,
+  LEVEL_CAP,
+  NODES,
+  type Choice
+} from './training';
 
 export function develop(state:WorldState, choice:Choice, actor:PlayerState): boolean {
   const path = actor.training.paths[actor.weaponKind];
@@ -50,15 +64,16 @@ export function addItemToInventory(
   qty = 1,
   actor: PlayerState = state.player
 ): void {
-  if (qty <= 0) return;
+  if (!Number.isFinite(qty) || qty < 1) return;
+  const cleanQty = Math.floor(qty);
   const def = getItemDef(itemId);
   if (!def) return;
   const existing = actor.inventory.find((i) => i.itemId === itemId);
   if (existing) {
     if (def.category === 'equipment') return;
-    existing.qty += qty;
+    existing.qty += cleanQty;
   } else {
-    actor.inventory.push({ itemId, qty: def.category === 'equipment' ? 1 : qty });
+    actor.inventory.push({ itemId, qty: def.category === 'equipment' ? 1 : cleanQty });
   }
 }
 
@@ -68,9 +83,11 @@ export function removeItemFromInventory(
   qty: number,
   actor: PlayerState = state.player
 ): boolean {
+  if (!Number.isFinite(qty) || qty < 1) return false;
+  const cleanQty = Math.floor(qty);
   const existing = actor.inventory.find((i) => i.itemId === itemId);
-  if (!existing || existing.qty < qty) return false;
-  existing.qty -= qty;
+  if (!existing || existing.qty < cleanQty) return false;
+  existing.qty -= cleanQty;
   if (existing.qty <= 0) {
     actor.inventory = actor.inventory.filter((i) => i.itemId !== itemId);
   }
@@ -106,13 +123,285 @@ export function allocateStatPoint(
 }
 
 export function respecStatPoints(state: WorldState, actor: PlayerState = state.player): boolean {
-  const spent = actor.stats.power + actor.stats.agility + actor.stats.endurance;
+  const spent = actor.stats.power + actor.stats.agility + actor.stats.endurance + (actor.stats.intellect ?? 0);
   if (spent === 0 && actor.sweepMod === 'none') return false;
   actor.statPoints += spent;
-  actor.stats = { power: 0, agility: 0, endurance: 0 };
+  actor.stats = { power: 0, agility: 0, endurance: 0, intellect: 0 };
   actor.sweepMod = 'none';
   syncPlayerDerivedCaps(actor);
   state.events.push({ type: 'toast', playerId: actor.id, textTh: 'คืนแต้มสถานะและดัดแปลงท่าทั้งหมดฟรีเรียบร้อย!' });
+  return true;
+}
+
+export function promotePlayerJob(
+  state: WorldState,
+  branch: 'a' | 'b' | undefined,
+  actor: PlayerState = state.player
+): boolean {
+  if (state.relay) return false;
+  const kind = actor.weaponKind;
+  const path = actor.training.paths[kind];
+  const job = actor.training.jobs[kind];
+  const spec = JOB_PROMOTIONS[kind];
+
+  if (job.tier === 1) {
+    if (branch !== 'a' && branch !== 'b') return false;
+    if (actor.level < JOB_TIER2_LEVEL || path.kills < JOB_TIER2_KILLS) {
+      state.events.push({
+        type: 'toast',
+        playerId: actor.id,
+        textTh: `ต้องถึง LV ${JOB_TIER2_LEVEL} และกำจัดศัตรูด้วยสายนี้ครบ ${JOB_TIER2_KILLS} ตัว`
+      });
+      return false;
+    }
+    job.tier = 2;
+    job.branch = branch;
+    syncPlayerDerivedCaps(actor);
+    actor.hp = actor.maxHp;
+    state.events.push({
+      type: 'toast',
+      playerId: actor.id,
+      textTh: `🎖️ เลื่อนขั้นอาชีพขั้น 2: ${getClassTitle(actor)}!`
+    });
+    return true;
+  }
+
+  if (job.tier === 2) {
+    if (actor.level < JOB_TIER3_LEVEL || path.kills < JOB_TIER3_KILLS) {
+      state.events.push({
+        type: 'toast',
+        playerId: actor.id,
+        textTh: `ต้องถึง LV ${JOB_TIER3_LEVEL} และกำจัดศัตรูด้วยสายนี้ครบ ${JOB_TIER3_KILLS} ตัว`
+      });
+      return false;
+    }
+    job.tier = 3;
+    syncPlayerDerivedCaps(actor);
+    actor.hp = actor.maxHp;
+    state.events.push({
+      type: 'toast',
+      playerId: actor.id,
+      textTh: `👑 เลื่อนขั้นอาชีพขั้น 3: ${spec.tier3.nameTh}!`
+    });
+    return true;
+  }
+
+  return false;
+}
+
+const SOULBOUND_WEAPONS = new Set([
+  'weapon_baton_base',
+  'weapon_baton_mek',
+  'weapon_baton_echo',
+  'weapon_rail_spike',
+  'weapon_wheel_shield',
+  'weapon_tuning_fork'
+]);
+
+function isItemEquipped(actor: PlayerState, itemId: string): boolean {
+  const eq = actor.equipment;
+  return eq.weapon === itemId || eq.top === itemId || eq.bottom === itemId || eq.shoes === itemId || eq.back === itemId;
+}
+
+export function isSoulboundItem(itemId: string): boolean {
+  return SOULBOUND_WEAPONS.has(itemId);
+}
+
+export function useConsumableItem(state: WorldState, itemId: string, actor: PlayerState = state.player): boolean {
+  if (state.relay) return false;
+  const def = getItemDef(itemId);
+  if (!def || getItemQty(state, itemId, actor) <= 0) return false;
+
+  if (def.category === 'book') {
+    if (actor.learnedBooks.includes(itemId)) {
+      state.events.push({ type: 'toast', playerId: actor.id, textTh: `เรียน “${def.nameTh}” ไปแล้ว` });
+      return false;
+    }
+    removeItemFromInventory(state, itemId, 1, actor);
+    actor.learnedBooks.push(itemId);
+    syncPlayerDerivedCaps(actor);
+    actor.hp = Math.min(actor.maxHp, actor.hp + (itemId === 'book_iron_guard' ? 90 : 0));
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: `📖 เรียนตำรา “${def.nameTh}” สำเร็จ! (${def.bookBonusTh ?? ''})` });
+    return true;
+  }
+
+  if (def.category !== 'consumable') return false;
+  if (actor.potionCd > 0) return false;
+
+  const healsHp = (def.healHp ?? 0) > 0;
+  const restoresSt = (def.restoreStamina ?? 0) > 0;
+  if (healsHp && !restoresSt && actor.hp >= actor.maxHp) return false;
+  if (restoresSt && !healsHp && actor.stamina >= actor.maxStamina) return false;
+  if (healsHp && restoresSt && actor.hp >= actor.maxHp && actor.stamina >= actor.maxStamina) return false;
+
+  if (!removeItemFromInventory(state, itemId, 1, actor)) return false;
+  if (healsHp) actor.hp = Math.min(actor.maxHp, actor.hp + (def.healHp ?? 0));
+  if (restoresSt) actor.stamina = Math.min(actor.maxStamina, actor.stamina + (def.restoreStamina ?? 0));
+  actor.potionCd = 1.5;
+
+  const parts: string[] = [];
+  if (healsHp) parts.push(`+${def.healHp} HP`);
+  if (restoresSt) parts.push(`+${def.restoreStamina} ST`);
+  state.events.push({ type: 'toast', playerId: actor.id, textTh: `🧪 ใช้ ${def.nameTh} (${parts.join(' · ')})` });
+  return true;
+}
+
+export function buyShopItem(state: WorldState, itemId: string, qty = 1, actor: PlayerState = state.player): boolean {
+  if (state.relay || !SHOP_ITEM_IDS.includes(itemId)) return false;
+  const def = getItemDef(itemId);
+  if (!def) return false;
+  const cleanQty = def.category === 'equipment' ? 1 : Math.floor(qty);
+  if (!Number.isFinite(cleanQty) || cleanQty < 1 || cleanQty > 99) return false;
+  if (def.category === 'equipment' && getItemQty(state, itemId, actor) > 0) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: 'มีอุปกรณ์ชิ้นนี้อยู่ในกระเป๋าแล้ว' });
+    return false;
+  }
+  const total = getItemBuyPrice(itemId) * cleanQty;
+  if (total <= 0 || actor.credits < total) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: `เครดิตคลื่นไม่พอ (ต้องการ ${total} ₡)` });
+    return false;
+  }
+  actor.credits -= total;
+  addItemToInventory(state, itemId, cleanQty, actor);
+  state.events.push({
+    type: 'toast',
+    playerId: actor.id,
+    textTh: `🛒 ซื้อ ${def.nameTh}${cleanQty > 1 ? ` ×${cleanQty}` : ''} (-${total} ₡)`
+  });
+  return true;
+}
+
+export function sellInventoryItem(state: WorldState, itemId: string, qty = 1, actor: PlayerState = state.player): boolean {
+  if (state.relay) return false;
+  const def = getItemDef(itemId);
+  if (!def || def.category === 'quest') return false;
+  if (SOULBOUND_WEAPONS.has(itemId)) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: 'อาวุธประจำสายอาชีพไม่สามารถขายได้' });
+    return false;
+  }
+  if (isItemEquipped(actor, itemId)) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: 'ถอดหรือเปลี่ยนอุปกรณ์ก่อนขาย' });
+    return false;
+  }
+  const have = getItemQty(state, itemId, actor);
+  if (!Number.isFinite(qty)) return false;
+  const cleanQty = Math.floor(qty);
+  if (cleanQty < 1 || cleanQty > have) return false;
+  const unitPrice = getItemSellPrice(itemId);
+  if (unitPrice <= 0) return false;
+
+  if (!removeItemFromInventory(state, itemId, cleanQty, actor)) return false;
+  const earned = unitPrice * cleanQty;
+  actor.credits += earned;
+  state.events.push({
+    type: 'toast',
+    playerId: actor.id,
+    textTh: `💰 ขาย ${def.nameTh}${cleanQty > 1 ? ` ×${cleanQty}` : ''} (+${earned} ₡)`
+  });
+  return true;
+}
+
+export function depositToStorage(state: WorldState, itemId: string, qty = 1, actor: PlayerState = state.player): boolean {
+  if (state.relay) return false;
+  const def = getItemDef(itemId);
+  if (!def || def.category === 'quest' || isItemEquipped(actor, itemId)) return false;
+  if (SOULBOUND_WEAPONS.has(itemId)) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: 'อาวุธประจำสายอาชีพติดตัวตลอด ไม่ต้องฝากตู้' });
+    return false;
+  }
+  const have = getItemQty(state, itemId, actor);
+  if (!Number.isFinite(qty)) return false;
+  const cleanQty = def.category === 'equipment' ? 1 : Math.floor(qty);
+  if (cleanQty < 1 || cleanQty > have) return false;
+
+  const existing = actor.storage.find((s) => s.itemId === itemId);
+  if (!existing && actor.storage.length >= 30) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: 'ตู้ฝากของเต็มแล้ว (สูงสุด 30 ช่อง)' });
+    return false;
+  }
+  if (existing && def.category === 'equipment') return false;
+  if (!removeItemFromInventory(state, itemId, cleanQty, actor)) return false;
+
+  if (existing) existing.qty += cleanQty;
+  else actor.storage.push({ itemId, qty: cleanQty });
+
+  state.events.push({
+    type: 'toast',
+    playerId: actor.id,
+    textTh: `🗄️ ฝาก ${def.nameTh}${cleanQty > 1 ? ` ×${cleanQty}` : ''} เข้าตู้แล้ว`
+  });
+  return true;
+}
+
+export function withdrawFromStorage(state: WorldState, itemId: string, qty = 1, actor: PlayerState = state.player): boolean {
+  if (state.relay) return false;
+  const def = getItemDef(itemId);
+  if (!def) return false;
+  const entry = actor.storage.find((s) => s.itemId === itemId);
+  if (!entry) return false;
+  if (!Number.isFinite(qty)) return false;
+  const cleanQty = def.category === 'equipment' ? 1 : Math.floor(qty);
+  if (cleanQty < 1 || cleanQty > entry.qty) return false;
+  if (def.category === 'equipment' && getItemQty(state, itemId, actor) > 0) return false;
+
+  entry.qty -= cleanQty;
+  if (entry.qty <= 0) {
+    actor.storage = actor.storage.filter((s) => s.itemId !== itemId);
+  }
+  addItemToInventory(state, itemId, cleanQty, actor);
+  state.events.push({
+    type: 'toast',
+    playerId: actor.id,
+    textTh: `🎒 ถอน ${def.nameTh}${cleanQty > 1 ? ` ×${cleanQty}` : ''} กลับเข้ากระเป๋าแล้ว`
+  });
+  return true;
+}
+
+export function isZoneWarpUnlocked(state: WorldState, zone: ZoneId, actor: PlayerState = state.player): boolean {
+  if (zone === 'courtyard' || zone === 'market') return true;
+  if (zone === 'futsal') return actor.level >= 5 || state.flags.breakerFlipped || state.flags.bossDefeated;
+  if (zone === 'pier') return actor.level >= 15 || state.flags.bossDefeated || state.flags.fonMet || state.flags.pierBossDefeated;
+  if (zone === 'platform') return actor.level >= 30 || state.flags.pierBossDefeated || state.flags.pierQuestStage === 'done';
+  return false;
+}
+
+export function warpPlayerToZone(state: WorldState, zone: ZoneId, actor: PlayerState = state.player): boolean {
+  if (state.relay || actor.attack || actor.dashTimer > 0 || actor.staggerTimer > 0) return false;
+  if (actor.warpCd > 0) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: `วาร์ปติดคูลดาวน์ (${actor.warpCd.toFixed(1)} วิ)` });
+    return false;
+  }
+  if (getZoneAt(actor.x) === zone) return false;
+  const inDanger =
+    state.telegraphs.some((t) => Math.hypot(t.x - actor.x, t.z - actor.z) <= 6.5) ||
+    state.enemies.some(
+      (e) =>
+        e.aiPhase !== 'dead' &&
+        e.aiPhase !== 'patrol' &&
+        e.aiPhase !== 'return' &&
+        e.archetype !== 'dummy' &&
+        Math.hypot(e.x - actor.x, e.z - actor.z) <= 6.5
+    );
+  if (inDanger) {
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: 'ไม่สามารถวาร์ปขณะมีศัตรูประชิดตัว!' });
+    return false;
+  }
+  if (!isZoneWarpUnlocked(state, zone, actor)) {
+    const req = ZONE_WARP_POINTS[zone].minLevel;
+    state.events.push({ type: 'toast', playerId: actor.id, textTh: `ยังไม่ได้ปลดล็อกโซนนี้ (ต้องการ LV ${req} หรือผ่านภารกิจก่อนหน้า)` });
+    return false;
+  }
+  const dest = ZONE_WARP_POINTS[zone];
+  actor.x = dest.x;
+  actor.z = dest.z;
+  actor.vx = 0;
+  actor.vz = 0;
+  actor.path = [];
+  actor.targetEnemyId = null;
+  actor.autoAttackTarget = false;
+  actor.warpCd = 5.0;
+  state.events.push({ type: 'zoneWarp', playerId: actor.id, zone, x: dest.x, z: dest.z });
+  state.events.push({ type: 'toast', playerId: actor.id, textTh: `⚡ วาร์ปสู่ ${dest.labelTh}` });
   return true;
 }
 
@@ -167,11 +456,17 @@ export function unequipBackSlot(state: WorldState, actor: PlayerState = state.pl
 }
 
 function advanceQuestStage(state: WorldState, completedStage: QuestStage, nextStage: QuestStage, toastTh: string): void {
+  const claimKey = `stage:${completedStage}`;
   if (!state.flags.rewardedStages.includes(completedStage)) {
     state.flags.rewardedStages.push(completedStage);
     const reward = QUEST_STAGES[completedStage].expReward;
     if (reward > 0) {
-      for (const pl of state.players) awardExp(state, reward, pl);
+      for (const pl of state.players) {
+        if (!pl.claimedRewards.includes(claimKey)) {
+          pl.claimedRewards.push(claimKey);
+          awardExp(state, reward, pl);
+        }
+      }
     }
   }
   state.questStage = nextStage;
@@ -297,24 +592,68 @@ export function handleEnemyDefeated(state: WorldState, enemy: EnemyState): void 
     }
   }
 
-  // แบ่งรางวัลให้สายรักษาและป้องกันด้วย: ทุกคนในปาร์ตี้ที่อยู่ในระยะต่อสู้ <= 24m รับ EXP/แกนสัญญาณ/เศษโลหะเต็ม (กัน AFK นั่งในเขตปลอดภัย!)
+  // แบ่งรางวัลให้สายรักษาและป้องกันด้วย: ทุกคนในปาร์ตี้ที่อยู่ในระยะต่อสู้ <= 24m รับ EXP/เครดิต/แกนสัญญาณ/เศษโลหะเต็ม (กัน AFK นั่งในเขตปลอดภัย!)
   for (const pl of state.players) {
     const inRange = Math.hypot(pl.x - enemy.x, pl.z - enemy.z) <= 24.0;
     if (inRange || state.players.length === 1) {
       awardExp(state, tpl.expReward, pl);
+      if (tpl.creditReward > 0 && inRange) {
+        pl.credits += tpl.creditReward;
+      }
       if (tpl.expReward > 0 && inRange && enemy.archetype !== 'boss_speaker') {
         pl.training.paths[pl.weaponKind].kills++;
-        const cores = enemy.archetype==='pier_crane_boss' || enemy.archetype==='boss_stationmaster' ? 3
-          : enemy.archetype==='welder' || enemy.archetype==='pier_smuggler' || enemy.zone==='platform' ? 1 : 0;
+        const cores =
+          enemy.archetype === 'pier_crane_boss' || enemy.archetype === 'boss_stationmaster' || enemy.tier === 'rare'
+            ? 3
+            : enemy.tier === 'elite'
+              ? 2
+              : enemy.archetype === 'welder' || enemy.archetype === 'pier_smuggler' || enemy.zone === 'platform'
+                ? 1
+                : 0;
         if (cores) {
-          addItemToInventory(state,'signal_core',cores,pl);
-          state.events.push({type:'toast',playerId:pl.id,textTh:'ได้รับแกนสัญญาณ ×'+cores+' · ตีบวกที่ [I]'});
+          addItemToInventory(state, 'signal_core', cores, pl);
+          state.events.push({ type: 'toast', playerId: pl.id, textTh: 'ได้รับแกนสัญญาณ ×' + cores + ' · ตีบวกที่ [I]' });
+        }
+        // ของรางวัลพิเศษจากมอนระดับ Elite / Rare
+        if (enemy.tier === 'elite') {
+          addItemToInventory(state, 'potion_hp_lg', 1, pl);
+          const bookId =
+            enemy.archetype === 'market_elite_bruiser'
+              ? 'book_crit_focus'
+              : enemy.archetype === 'pier_elite_captain'
+                ? 'book_iron_guard'
+                : 'book_wave_mastery';
+          if (!pl.learnedBooks.includes(bookId) && getItemQty(state, bookId, pl) === 0) {
+            addItemToInventory(state, bookId, 1, pl);
+            state.events.push({ type: 'toast', playerId: pl.id, textTh: `⭐ ดรอปตำราสกิลจากมอน Elite! เปิด [I] เพื่อเรียน` });
+          }
+        } else if (enemy.tier === 'rare') {
+          addItemToInventory(state, 'potion_elixir', 2, pl);
+          for (const bk of ['book_crit_focus', 'book_evasion_step', 'book_wave_mastery', 'book_iron_guard']) {
+            if (!pl.learnedBooks.includes(bk) && getItemQty(state, bk, pl) === 0) {
+              addItemToInventory(state, bk, 1, pl);
+              break;
+            }
+          }
+          state.events.push({ type: 'toast', playerId: pl.id, textTh: `💎 ปราบเงาหายาก LV ${enemy.level} สำเร็จ! (+${tpl.creditReward} ₡)` });
         }
       }
       // Co-op เพื่อนร่วมทีม (ไม่ใช่ host) รับเศษโลหะโดยตรงเมื่ออยู่ในระยะสู้จริง
       if (state.players.length > 1 && pl.id !== state.player.id && enemy.archetype !== 'boss_speaker') {
-        addItemToInventory(state, 'scrap_metal', enemy.archetype === 'welder' ? 2 : 1, pl);
+        addItemToInventory(state, 'scrap_metal', enemy.archetype === 'welder' || enemy.tier === 'elite' ? 2 : 1, pl);
       }
+    }
+  }
+
+  // อัปเดตความคืบหน้าเส้นภารกิจท่าเรือของฝน (ล่าเงากะลาสี 3 ตัว -> ปราบคนคุมเครน)
+  if ((enemy.archetype === 'pier_smuggler' || enemy.archetype === 'pier_elite_captain') && state.flags.pierQuestStage === 'hunt_smugglers') {
+    state.flags.pierSmugglersKilled += 1;
+    if (state.flags.pierSmugglersKilled >= 3) {
+      state.flags.pierQuestStage = 'defeat_crane';
+      state.events.push({
+        type: 'toast',
+        textTh: '⚓ ปราบเงากะลาสีครบ 3 ตัวแล้ว! ลุยปราบ “เงาคนคุมเครนท่าเรือ” ฝั่งตะวันออกได้เลย'
+      });
     }
   }
 
@@ -372,24 +711,14 @@ export function handleEnemyDefeated(state: WorldState, enemy: EnemyState): void 
       ['bottom_pier_waders', 0.0, 0.6],
       ['back_coil_pack', 0.8, -0.6]
     ];
-    for (const [dropId, ox, oz] of pierDrops) {
-      if (state.players.length > 1) {
-        for (const pl of state.players) {
-          if (pl.id !== state.player.id) addItemToInventory(state, dropId, 1, pl);
+    for (const [dropId] of pierDrops) {
+      for (const pl of state.players) {
+        if (Math.hypot(pl.x - enemy.x, pl.z - enemy.z) <= 24.0 || state.players.length === 1) {
+          addItemToInventory(state, dropId, 1, pl);
         }
       }
-      if (state.players.some((pl) => getItemQty(state, dropId, pl) === 0)) {
-        state.loot.push({
-          id: `loot_${state.nextEntityId++}`,
-          itemId: dropId,
-          qty: 1,
-          x: enemy.x + ox,
-          z: enemy.z + oz,
-          age: 0
-        });
-      }
     }
-    state.events.push({ type: 'toast', textTh: '⚓ ปราบ “เงาคนคุมเครนท่าเรือ” สำเร็จ! เก็บชุดระดับ Epic บนพื้นได้เลย' });
+    state.events.push({ type: 'toast', textTh: '⚓ ปราบ “เงาคนคุมเครนท่าเรือ” สำเร็จ! ได้รับชุดระดับ Epic 3 ชิ้นเข้ากระเป๋าแล้ว' });
     return;
   }
 
@@ -516,20 +845,68 @@ export function interactNearest(state: WorldState, actor: PlayerState = state.pl
 
   if (bestNpc.id === 'npc_fon') {
     state.flags.fonMet = true;
-    const tideTxt = state.tideHigh ? 'ตอนนี้กำลัง “น้ำขึ้น” ทางเดินไม้ต่ำเหนือ–ใต้จมน้ำ ต้องข้ามสะพานเครนกลาง!' : 'ตอนนี้ “น้ำลง” ทางเดินไม้ต่ำเหนือ–ใต้เปิดให้ลอบอ้อมได้!';
+    const tideTxt = state.tideHigh
+      ? 'ตอนนี้กำลัง “น้ำขึ้น” ทางเดินไม้ต่ำเหนือ–ใต้จมน้ำ ต้องข้ามสะพานเครนกลาง!'
+      : 'ตอนนี้ “น้ำลง” ทางเดินไม้ต่ำเหนือ–ใต้เปิดให้ลอบอ้อมได้!';
+
+    if (state.flags.pierQuestStage === 'none') {
+      state.flags.pierQuestStage = state.flags.pierBossDefeated ? 'defeat_crane' : 'hunt_smugglers';
+      state.events.push({
+        type: 'toast',
+        playerId: actor.id,
+        textTh: '⚓ รับภารกิจท่าเรือจาก “ฝน”: ปราบเงากะลาสี 3 ตัวแล้วท้าดวลคนคุมเครน!'
+      });
+    }
+
+    if (state.flags.pierQuestStage === 'defeat_crane' && state.flags.pierBossDefeated) {
+      state.flags.pierQuestStage = 'done';
+      for (const pl of state.players) {
+        if (!pl.claimedRewards.includes('pier_quest_done')) {
+          pl.claimedRewards.push('pier_quest_done');
+          pl.credits += 350;
+          awardExp(state, 600, pl);
+          if (!pl.learnedBooks.includes('book_evasion_step') && getItemQty(state, 'book_evasion_step', pl) === 0) {
+            addItemToInventory(state, 'book_evasion_step', 1, pl);
+          }
+        }
+      }
+      state.events.push({
+        type: 'toast',
+        textTh: '🎉 จบภารกิจท่าเรือศิลาเวหา! รับ +350 ₡, +600 EXP และ “ตำราก้าวเงาหลบหลีก”'
+      });
+      state.events.push({
+        type: 'dialogue',
+        playerId: actor.id,
+        dialogue: {
+          speaker: 'ฝน',
+          role: 'นักวิ่งส่งเทป · ท่าเรือศิลาเวหา (จบภารกิจท่าเรือ)',
+          lines: [
+            `สุดยอดมาก ${actor.name}! สัญญาณที่ท่าเรือสงบลงแล้ว นี่คือค่าตอบแทน +350 ₡ และตำราก้าวเงาหลบหลีก`,
+            'ต่อไปลองบุก “ชานชาลาร้าง · สาย 05” ทางตะวันออก สับสวิตช์คู่ เหนือ–ใต้ ภายใน 8 วิ เพื่อเปิดคลังสัญญาณลับได้เลย!'
+          ],
+          actionLabel: '🛒 เปิดร้านเสบียง & ตำราสกิล',
+          actionKind: 'open_shop'
+        }
+      });
+      return true;
+    }
+
+    const statusLine =
+      state.flags.pierQuestStage === 'hunt_smugglers'
+        ? `ภารกิจท่าเรือ: ช่วยเคลียร์เงากะลาสีริมท่าเรือให้ครบ 3 ตัวก่อนนะ (ตอนนี้ ${state.flags.pierSmugglersKilled}/3)`
+        : state.flags.pierQuestStage === 'defeat_crane'
+          ? 'ภารกิจท่าเรือ: ลุยข้ามสะพานไปปราบ “เงาคนคุมเครนท่าเรือ” ฝั่งตะวันออกแล้วกลับมาหาฉัน!'
+          : 'ท่าเรือปลอดภัยแล้ว! ซื้อยาหรือตำราสกิลเตรียมบุกชานชาลาร้าง LV 55–100 ได้เลย';
+
     state.events.push({
       type: 'dialogue',
       playerId: actor.id,
       dialogue: {
         speaker: 'ฝน',
         role: 'นักวิ่งส่งเทป · ท่าเรือศิลาเวหา',
-        lines: [
-          `มาถึงท่าเรือแล้วเหรอ ${actor.name}! ฉันทิ้งเบาะแสเทปไว้ตามโกดัง — ระวังระดับน้ำทะเลที่เปลี่ยนทุก 24 วิด้วยนะ`,
-          tideTxt,
-          'สุดปลายท่ามี “เงาคนคุมเครนท่าเรือ” เฝ้าสัญญาณอยู่ ถ้ามาเป็นปาร์ตี้ 2–8 คน [P] ให้สายโล่ล้อเหล็กกด [3] เรียกสายตา แล้วสายส้อมเสียงกด [1] ปรับคลื่นฮีลทีมจะผ่านสบายมาก!'
-        ],
-        actionLabel: '👥 เปิดหน้าต่างปาร์ตี้ Co-op [P]',
-        actionKind: 'open_coop'
+        lines: [statusLine, tideTxt],
+        actionLabel: '🛒 เปิดร้านเสบียง & ตำราสกิล',
+        actionKind: 'open_shop'
       }
     });
     return true;
@@ -622,10 +999,12 @@ export function interactNearest(state: WorldState, actor: PlayerState = state.pl
         playerId: actor.id,
         dialogue: {
           speaker: 'ลุงเมฆ',
-          role: 'ช่างประกอบอาวุธ (4 สาย)',
+          role: 'ช่างประกอบอาวุธ & ร้านเสบียงลานวิทยุ',
           lines: [
-            'ลองสลับอาวุธทั้ง 4 สายในกระเป๋า [I] ดูหรือยัง? เครื่องยิงหมุดแม่เหล็กยิงทะลุแนวไกล 12m, โล่ล้อเหล็กชนดึงมอน, ส่วนส้อมเสียงยาวฮีลทั้งทีมได้!'
-          ]
+            'อยากซื้อยาฟื้นพลัง, แกนสัญญาณ, ตำราสกิล หรือขายของเกินในกระเป๋า เปิดร้านกับลุงได้เลย!'
+          ],
+          actionLabel: '🛒 เปิดร้านค้าลุงเมฆ (ซื้อ/ขาย)',
+          actionKind: 'open_shop'
         }
       });
     } else {
@@ -634,11 +1013,13 @@ export function interactNearest(state: WorldState, actor: PlayerState = state.pl
         playerId: actor.id,
         dialogue: {
           speaker: 'ลุงเมฆ',
-          role: 'ช่างประกอบอาวุธ (4 สาย)',
+          role: 'ช่างประกอบอาวุธ & ร้านเสบียงลานวิทยุ',
           lines: [
             `ถ้าจะให้ลุงเสริมกระบองพับคู่ ลองเก็บเศษโลหะจากตลาดใต้รางมาให้ครบ 5 ชิ้น (ตอนนี้มี ${scrap}/5 ชิ้น)`,
-            'ลุงเตรียมอาวุธครบทั้ง 4 สายไว้ให้ทดลองในกระเป๋า [I] แล้ว ลองสับเปลี่ยนสู้กับหุ่นซ้อมได้เลย!'
-          ]
+            'ระหว่างนี้แวะซื้อยา HP/ยากำลัง หรือขายของในร้านลุงได้ตลอดนะ!'
+          ],
+          actionLabel: '🛒 เปิดร้านค้าลุงเมฆ (ซื้อ/ขาย)',
+          actionKind: 'open_shop'
         }
       });
     }
@@ -647,10 +1028,58 @@ export function interactNearest(state: WorldState, actor: PlayerState = state.pl
 
   if (bestNpc.id === 'storage_locker') {
     state.events.push({
-      type: 'toast',
+      type: 'dialogue',
       playerId: actor.id,
-      textTh: 'กด [I] เพื่อเปิดกระเป๋าเก็บของและเปลี่ยนอาวุธ 4 สาย / เสื้อ / กางเกง / รองเท้า / เป้ 3D ได้ทันที!'
+      dialogue: {
+        speaker: 'ตู้ฝากของวิทยาลัย (ส่วนตัว)',
+        role: 'ฝาก–ถอนไอเทม 30 ช่อง · บันทึกถาวรทั้งออฟไลน์และออนไลน์',
+        lines: [
+          `ของในตู้ตอนนี้: ${actor.storage.length}/30 ช่อง · เครดิตคลื่นในตัว: ${actor.credits} ₡`,
+          'ฝากวัตถุดิบ ยา หรืออุปกรณ์สำรองไว้ที่นี่ได้อย่างปลอดภัย แม้ปิดห้อง Co-op ของก็ยังอยู่ครบ'
+        ],
+        actionLabel: '🗄️ เปิดตู้ฝากของ',
+        actionKind: 'open_storage'
+      }
     });
+    return true;
+  }
+
+  if (bestNpc.id === 'platform_switch_n' || bestNpc.id === 'platform_switch_s') {
+    if (state.flags.platformVaultClaimed) {
+      state.events.push({ type: 'toast', playerId: actor.id, textTh: 'คลังสัญญาณชานชาลาเปิดและรับรางวัลเรียบร้อยแล้ว!' });
+      return true;
+    }
+    const isNorth = bestNpc.id === 'platform_switch_n';
+    if (isNorth) state.flags.platformSwitchNTimer = 8.0;
+    else state.flags.platformSwitchSTimer = 8.0;
+
+    if (state.flags.platformSwitchNTimer > 0 && state.flags.platformSwitchSTimer > 0) {
+      state.flags.platformVaultClaimed = true;
+      state.flags.platformSwitchNTimer = 0;
+      state.flags.platformSwitchSTimer = 0;
+      for (const pl of state.players) {
+        if ((pl.x >= 76 || pl.id === actor.id) && !pl.claimedRewards.includes('platform_vault')) {
+          pl.claimedRewards.push('platform_vault');
+          pl.credits += 450;
+          addItemToInventory(state, 'signal_core', 3, pl);
+          if (!pl.learnedBooks.includes('book_wave_mastery') && getItemQty(state, 'book_wave_mastery', pl) === 0) {
+            addItemToInventory(state, 'book_wave_mastery', 1, pl);
+          }
+        }
+      }
+      state.events.push({ type: 'platformVaultOpened', x: 86.0, z: 0.0 });
+      state.events.push({
+        type: 'toast',
+        textTh: '🔓 ประสานสวิตช์คู่ เหนือ–ใต้ สำเร็จ! เปิดคลังสัญญาณรับ +450 ₡, แกนสัญญาณ ×3 และตำราขยายคลื่นสกิล!'
+      });
+    } else {
+      state.events.push({
+        type: 'toast',
+        textTh: isNorth
+          ? '⚡ สับสวิตช์ฝั่งเหนือแล้ว! รีบสับสวิตช์ฝั่งใต้ภายใน 8 วิ (หรือแบ่งทีม Co-op กดพร้อมกัน)'
+          : '⚡ สับสวิตช์ฝั่งใต้แล้ว! รีบสับสวิตช์ฝั่งเหนือภายใน 8 วิ (หรือแบ่งทีม Co-op กดพร้อมกัน)'
+      });
+    }
     return true;
   }
 

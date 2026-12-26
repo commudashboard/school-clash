@@ -13,6 +13,7 @@ import {
   syncPrimarySoundTraceRef,
   tryBasicAttack,
   tryDash,
+  tryGatherPull,
   tryTriggerSoundTrace,
   tryUseSkill
 } from './combat';
@@ -27,14 +28,21 @@ import { findPath, moveWithCollision, raycastObstaclesDistance, resolveCircleObs
 import {
   develop,
   allocateStatPoint,
+  buyShopItem,
   chooseSweepMod,
+  depositToStorage,
   equipInventoryItem,
   interactNearest,
   pickupNearbyLoot,
+  promotePlayerJob,
   respecStatPoints,
+  sellInventoryItem,
   tryDeliverTapeToBua,
   tryUpgradeBatonAtMek,
-  unequipBackSlot
+  unequipBackSlot,
+  useConsumableItem,
+  warpPlayerToZone,
+  withdrawFromStorage
 } from './progression';
 import type { AppearanceConfig, EnemyState, PlayerState, WorldCommand, WorldState } from './types';
 
@@ -78,7 +86,7 @@ export function createPlayerState(id: string, name: string, appearancePatch?: Pa
     expToNext: expFor(1),
     training: loadTraining(),
     statPoints: 0,
-    stats: { power: 0, agility: 0, endurance: 0 },
+    stats: { power: 0, agility: 0, endurance: 0, intellect: 0 },
     sweepMod: 'none',
     weaponUpgradeLevel: 0,
     weaponKind: 'baton',
@@ -117,7 +125,7 @@ export function createPlayerState(id: string, name: string, appearancePatch?: Pa
       shoes: 'shoes_sneakers',
       back: null
     },
-    // มีอาวุธครบทั้ง 4 สาย + ชุดเริ่มต้นให้สลับลองได้ทันทีในกระเป๋า [I]!
+    // มีอาวุธครบทั้ง 4 สาย + ชุดเริ่มต้น + ยาฟื้นพลังเริ่มต้นให้ลองได้ทันที!
     inventory: [
       { itemId: 'weapon_baton_base', qty: 1 },
       { itemId: 'weapon_rail_spike', qty: 1 },
@@ -128,8 +136,17 @@ export function createPlayerState(id: string, name: string, appearancePatch?: Pa
       { itemId: 'top_taillight_jacket', qty: 1 },
       { itemId: 'bottom_campus_jeans', qty: 1 },
       { itemId: 'bottom_slack_navy', qty: 1 },
-      { itemId: 'shoes_sneakers', qty: 1 }
-    ]
+      { itemId: 'shoes_sneakers', qty: 1 },
+      { itemId: 'potion_hp_sm', qty: 3 },
+      { itemId: 'potion_stamina', qty: 2 }
+    ],
+    credits: 120,
+    storage: [],
+    learnedBooks: [],
+    claimedRewards: [],
+    potionCd: 0,
+    gatherCd: 0,
+    warpCd: 0
   };
   syncPlayerDerivedCaps(p);
   p.hp = p.maxHp;
@@ -143,8 +160,12 @@ export function createInitialEnemies(): EnemyState[] {
       id: sp.id,
       archetype: sp.archetype,
       nameTh: tpl.nameTh,
+      level: tpl.level,
+      tier: tpl.tier,
       zone: sp.zone,
       material: tpl.material,
+      evasion: tpl.evasion,
+      accuracy: tpl.accuracy,
       x: sp.x,
       z: sp.z,
       vx: 0,
@@ -219,6 +240,11 @@ export function createWorldState(opts: CreateWorldOptions = {}): WorldState {
       tapeDelivered: false,
       fonMet: false,
       pierBossDefeated: false,
+      pierQuestStage: 'none',
+      pierSmugglersKilled: 0,
+      platformSwitchNTimer: 0,
+      platformSwitchSTimer: 0,
+      platformVaultClaimed: false,
       rewardedStages: []
     },
     events: [],
@@ -397,6 +423,38 @@ export function applyCommand(state: WorldState, cmd: WorldCommand): void {
       if (state.chatLog.length > 24) state.chatLog.shift();
       break;
     }
+    case 'useConsumable': {
+      useConsumableItem(state, cmd.itemId, p);
+      break;
+    }
+    case 'buyItem': {
+      buyShopItem(state, cmd.itemId, cmd.qty ?? 1, p);
+      break;
+    }
+    case 'sellItem': {
+      sellInventoryItem(state, cmd.itemId, cmd.qty ?? 1, p);
+      break;
+    }
+    case 'storageDeposit': {
+      depositToStorage(state, cmd.itemId, cmd.qty ?? 1, p);
+      break;
+    }
+    case 'storageWithdraw': {
+      withdrawFromStorage(state, cmd.itemId, cmd.qty ?? 1, p);
+      break;
+    }
+    case 'promoteJob': {
+      promotePlayerJob(state, cmd.branch, p);
+      break;
+    }
+    case 'gatherPull': {
+      tryGatherPull(state, p);
+      break;
+    }
+    case 'warpZone': {
+      warpPlayerToZone(state, cmd.zone, p);
+      break;
+    }
     case 'moveAxis':
       break;
   }
@@ -523,6 +581,8 @@ function stepFixed(
 ): void {
   state.time += dt;
   if (state.screenShake > 0) state.screenShake = Math.max(0, state.screenShake - dt * 1.4);
+  if (state.flags.platformSwitchNTimer > 0) state.flags.platformSwitchNTimer = Math.max(0, state.flags.platformSwitchNTimer - dt);
+  if (state.flags.platformSwitchSTimer > 0) state.flags.platformSwitchSTimer = Math.max(0, state.flags.platformSwitchSTimer - dt);
 
   // อัปเดตระดับน้ำขึ้น–ลงที่ท่าเรือศิลาเวหา (เริ่มที่น้ำลง 0 -> ขึ้นสูงสุด 1 -> ลง)
   const prevTideHigh = state.tideHigh;

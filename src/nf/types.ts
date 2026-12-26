@@ -17,6 +17,10 @@ export type AttackShape = 'fan' | 'rect' | 'circle';
 
 export type SkillModId = 'none' | 'wide_arc' | 'long_trace';
 
+export type EnemyTier = 'normal' | 'elite' | 'rare' | 'boss';
+
+export type PierQuestStage = 'none' | 'hunt_smugglers' | 'defeat_crane' | 'done';
+
 export type EnemyArchetype =
   | 'dummy'
   | 'courier'
@@ -26,7 +30,11 @@ export type EnemyArchetype =
   | 'boss_speaker'
   | 'pier_smuggler'
   | 'signal_guard'
-  | 'pier_crane_boss';
+  | 'pier_crane_boss'
+  | 'market_elite_bruiser'
+  | 'pier_elite_captain'
+  | 'platform_conductor_elite'
+  | 'platform_phantom_rare';
 
 export type QuestStage =
   | 'intro_bua'
@@ -75,10 +83,17 @@ export interface ItemDef {
   id: string;
   nameTh: string;
   descTh: string;
-  category: 'equipment' | 'material' | 'quest';
+  category: 'equipment' | 'material' | 'quest' | 'consumable' | 'book';
   slot?: EquipmentSlot;
   rarity: 'common' | 'rare' | 'epic';
   stats?: EquipmentStats;
+  /** ราคาซื้อ/ขายที่ร้านค้า NPC (เครดิตคลื่น ₡) */
+  price?: number;
+  sellPrice?: number;
+  /** ผลของยาฟื้นพลัง / ตำราสกิล */
+  healHp?: number;
+  restoreStamina?: number;
+  bookBonusTh?: string;
   /** ประเภทอาวุธเมื่อเป็นช่อง weapon */
   weaponKind?: WeaponKind;
   /** สำหรับชิ้นส่วน 3D ที่เปลี่ยนรูปร่างบนตัวละครจริง */
@@ -264,9 +279,10 @@ export interface PendingBossEcho {
 }
 
 export interface PlayerStats {
-  power: number;     // แรงโจมตี
-  agility: number;   // ความคล่องตัว
-  endurance: number; // ความทนทาน
+  power: number;     // STR — แรงโจมตี & แรงคริ
+  agility: number;   // DEX — ความคล่องตัว, ความแม่นยำ, โอกาสคริ, หลบหลีก
+  endurance: number; // VIT — ความทนทาน, HP, DEF
+  intellect: number; // INT — คลื่นสัญญาณ, พลังสกิล, กำลังสูงสุด, ฮีล/โล่
 }
 
 export interface SupportContribution {
@@ -342,6 +358,14 @@ export interface PlayerState {
 
   equipment: EquipmentLoadout;
   inventory: InventoryEntry[];
+  /** เงินเครดิตคลื่น (₡), ตู้ฝากของส่วนตัว, ตำราสกิลที่เรียนแล้ว, รางวัลที่รับแล้วรายบุคคล, คูลดาวน์ยา/รวบมอน/วาร์ป */
+  credits: number;
+  storage: InventoryEntry[];
+  learnedBooks: string[];
+  claimedRewards: string[];
+  potionCd: number;
+  gatherCd: number;
+  warpCd: number;
 }
 
 export type EnemyAiPhase =
@@ -358,8 +382,12 @@ export interface EnemyState {
   id: string;
   archetype: EnemyArchetype;
   nameTh: string;
+  level: number;
+  tier: EnemyTier;
   zone: ZoneId;
   material: MaterialKind;
+  evasion: number;
+  accuracy: number;
   x: number;
   z: number;
   vx: number;
@@ -435,6 +463,11 @@ export interface WorldFlags {
   tapeDelivered: boolean;
   fonMet: boolean;
   pierBossDefeated: boolean;
+  pierQuestStage: PierQuestStage;
+  pierSmugglersKilled: number;
+  platformSwitchNTimer: number;
+  platformSwitchSTimer: number;
+  platformVaultClaimed: boolean;
   rewardedStages: QuestStage[];
 }
 
@@ -443,7 +476,7 @@ export interface DialoguePrompt {
   role: string;
   lines: string[];
   actionLabel?: string;
-  actionKind?: 'upgrade_baton' | 'respec_stats' | 'deliver_tape' | 'open_coop' | 'close';
+  actionKind?: 'upgrade_baton' | 'respec_stats' | 'deliver_tape' | 'open_coop' | 'open_shop' | 'open_storage' | 'close';
 }
 
 export interface ChatMessage {
@@ -456,7 +489,12 @@ export interface ChatMessage {
 export type WorldEvent =
   | { type: 'attackStart'; actorId: string; weaponKind: WeaponKind; animKey: AnimAttackKey; shape: AttackShape; reach: number; arcDeg: number; width: number; heavy: boolean; x: number; z: number; targetX: number; targetZ: number; angle: number; isAlly?: boolean }
   | { type: 'attackWhiff'; actorId: string; x: number; z: number; angle: number }
-  | { type: 'hit'; actorId: string; x: number; z: number; damage: number; material: MaterialKind; heavy: boolean; blockedFront: boolean; isTraceReplay: boolean; isReflect?: boolean; targetId: string }
+  | { type: 'hit'; actorId: string; x: number; z: number; damage: number; material: MaterialKind; heavy: boolean; blockedFront: boolean; isTraceReplay: boolean; isReflect?: boolean; isCrit?: boolean; targetId: string }
+  | { type: 'attackMiss'; actorId: string; x: number; z: number; targetId: string }
+  | { type: 'playerDodge'; playerId: string; x: number; z: number }
+  | { type: 'gatherPull'; actorId: string; x: number; z: number; radius: number; pulled: number }
+  | { type: 'zoneWarp'; playerId: string; zone: ZoneId; x: number; z: number }
+  | { type: 'platformVaultOpened'; x: number; z: number }
   | { type: 'parryCounter'; actorId: string; x: number; z: number; restoredStamina: number }
   | { type: 'partyHeal'; actorId: string; x: number; z: number; amount: number; radius: number }
   | { type: 'partyShield'; actorId: string; x: number; z: number; amount: number; radius: number }
@@ -505,7 +543,15 @@ export type WorldCommand =
   | { type: 'deliverTape'; actorId?: string }
   | { type: 'updateAppearance'; actorId?: string; name?: string; appearance?: Partial<AppearanceConfig> }
   | { type: 'sendChat'; actorId?: string; text: string }
-  | { type: 'toggleAllyVfx' };
+  | { type: 'toggleAllyVfx' }
+  | { type: 'useConsumable'; actorId?: string; itemId: string }
+  | { type: 'buyItem'; actorId?: string; itemId: string; qty?: number }
+  | { type: 'sellItem'; actorId?: string; itemId: string; qty?: number }
+  | { type: 'storageDeposit'; actorId?: string; itemId: string; qty?: number }
+  | { type: 'storageWithdraw'; actorId?: string; itemId: string; qty?: number }
+  | { type: 'promoteJob'; actorId?: string; branch?: 'a' | 'b' }
+  | { type: 'gatherPull'; actorId?: string }
+  | { type: 'warpZone'; actorId?: string; zone: ZoneId };
 
 export interface WorldState {
   relay?: import('./relay').Relay | null;

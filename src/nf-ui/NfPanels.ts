@@ -2,23 +2,46 @@
 // - สร้างตัวละคร, กระเป๋าเปลี่ยนอาวุธ 4 สาย & ชุด 3D [I], ทักษะ & สเตตัส [K], แผนที่ 5 โซน + น้ำขึ้นลง [M], และปาร์ตี้ Co-op 2–8 คน [P]!
 
 import { getDerivedStats } from '../nf/combat';
-import { canLearn, CLASSES, forgeCost, FORGE_CAP, NODES, skillCooldown, type Choice } from '../nf/training';
-import { FACTIONS, getItemDef } from '../nf/data/items';
+import {
+  canLearn,
+  getClassTitle,
+  forgeCost,
+  FORGE_CAP,
+  JOB_PROMOTIONS,
+  JOB_TIER2_KILLS,
+  JOB_TIER2_LEVEL,
+  JOB_TIER3_KILLS,
+  JOB_TIER3_LEVEL,
+  NODES,
+  skillCooldown,
+  type Choice
+} from '../nf/training';
+import { FACTIONS, getItemBuyPrice, getItemDef, getItemSellPrice, SHOP_ITEM_IDS } from '../nf/data/items';
+import { ZONE_WARP_POINTS } from '../nf/data/mapData';
 import { getWeaponKit } from '../nf/data/weapons';
 import type { NetStatus } from '../nf/netClient';
 import { PlazaPanel, escapeHtml } from './Plaza';
 import type { CommunityAction } from '../nf/community';
-import { getItemQty } from '../nf/progression';
+import { getItemQty, isSoulboundItem, isZoneWarpUnlocked } from '../nf/progression';
+import {
+  CONTROL_LABELS_TH,
+  defaultControls,
+  formatKeyCode,
+  rebindControlKey,
+  type ControlAction,
+  type ControlsConfig
+} from './keybinds';
 import type {
   AppearanceConfig,
   DialoguePrompt,
   ModelPartSource,
   PlayerStats,
   SkillModId,
-  WorldState
+  WorldState,
+  ZoneId
 } from '../nf/types';
 
-export type ActivePanelKind = 'create' | 'inventory' | 'skills' | 'map' | 'coop' | null;
+export type ActivePanelKind = 'create' | 'inventory' | 'skills' | 'map' | 'coop' | 'shop' | 'storage' | 'controls' | null;
 
 export interface PanelCallbacks {
   onAuthenticate: (mode: 'register' | 'login', username: string, password: string) => void;
@@ -29,6 +52,15 @@ export interface PanelCallbacks {
   onUpdateAppearance: (name: string | undefined, appearance: Partial<AppearanceConfig>) => void;
   onEquipItem: (itemId: string) => void;
   onUnequipBack: () => void;
+  onUseConsumable: (itemId: string) => void;
+  onBuyItem: (itemId: string, qty: number) => void;
+  onSellItem: (itemId: string, qty: number) => void;
+  onStorageDeposit: (itemId: string, qty: number) => void;
+  onStorageWithdraw: (itemId: string, qty: number) => void;
+  onPromoteJob: (branch?: 'a' | 'b') => void;
+  onWarpZone: (zone: ZoneId) => void;
+  onUpdateControls: (cfg: ControlsConfig) => void;
+  getControls: () => ControlsConfig;
   onRotateHero: () => void;
   onDevelop: (choice: Choice) => void;
   onAllocateStat: (stat: keyof PlayerStats) => void;
@@ -72,11 +104,28 @@ export class NfPanels {
   public activePanel: ActivePanelKind = 'create';
   public activeDialogue: DialoguePrompt | null = null;
   private netStatus: NetStatus = { connected: false, roomCode: null, playerId: null, error: null };
+  private capturingAction: ControlAction | null = null;
 
   constructor(
     private readonly root: HTMLElement,
     private readonly cb: PanelCallbacks
   ) {}
+
+  public isCapturingKey(): boolean {
+    return this.capturingAction !== null;
+  }
+
+  public consumeCapturedKey(code: string, state: WorldState): boolean {
+    if (!this.capturingAction) return false;
+    const action = this.capturingAction;
+    this.capturingAction = null;
+    if (code !== 'Escape') {
+      const next = rebindControlKey(this.cb.getControls(), action, code);
+      if (next) this.cb.onUpdateControls(next);
+    }
+    this.render(state, false);
+    return true;
+  }
 
   public setNetStatus(status: NetStatus, state: WorldState): void {
     if (status.account) this.accountTab = 'login';
@@ -88,7 +137,8 @@ export class NfPanels {
   public openPanel(kind: ActivePanelKind, state: WorldState, hasSave: boolean): void {
     const changed = this.activePanel !== kind;
     this.activePanel = kind;
-    if (changed) this.root.querySelector('.nf-side-panel')?.scrollTo(0,0);
+    this.capturingAction = null;
+    if (changed) this.root.querySelector('.nf-side-panel')?.scrollTo(0, 0);
     this.render(state, hasSave);
   }
 
@@ -119,6 +169,12 @@ export class NfPanels {
       this.renderMap(state);
     } else if (this.activePanel === 'coop') {
       this.renderCoop(state);
+    } else if (this.activePanel === 'shop') {
+      this.renderShop(state);
+    } else if (this.activePanel === 'storage') {
+      this.renderStorage(state);
+    } else if (this.activePanel === 'controls') {
+      this.renderControls(state);
     }
     const currentPanel = this.root.querySelector('.nf-side-panel');
     if (scroll && currentPanel) currentPanel.scrollTop = scroll;
@@ -275,9 +331,12 @@ export class NfPanels {
 
       <div class="nf-stat-summary">
         <div><div class="num">${d.maxHp}</div><div class="lbl">พลังชีวิต</div></div>
-        <div><div class="num">+${d.atkBonus}</div><div class="lbl">โบนัสโจมตี</div></div>
+        <div><div class="num">+${d.atkBonus}</div><div class="lbl">โจมตี</div></div>
         <div><div class="num">${d.defense}</div><div class="lbl">ป้องกัน</div></div>
-        <div><div class="num">${d.moveSpeed.toFixed(1)}m/s</div><div class="lbl">ความเร็ว</div></div>
+        <div><div class="num" style="color:#facc15">${p.credits} ₡</div><div class="lbl">เครดิตคลื่น</div></div>
+      </div>
+      <div class="nf-bag-desc" style="text-align:center;">
+        คริ <b>${Math.round(d.critRate * 100)}%</b> (×${d.critMult.toFixed(2)}) · แม่นยำ <b>${d.accuracy}</b> · หลบหลีก <b>${d.evasion}</b> · พลังสกิล <b>+${d.skillPower}</b>
       </div>
 
       <div>
@@ -306,7 +365,7 @@ export class NfPanels {
             const cost = forgeCost(rank);
             const ok = rank<FORGE_CAP && scrap>=cost.scrap && getItemQty(state,'signal_core')>=cost.cores;
             return `<div class="nf-bag-row"><div>
-              <div class="nf-bag-name">${weapon?CLASSES[p.weaponKind]:'เกราะทุกชุด'} +${rank} · ${weapon?'โจมตี':'ป้องกัน'} +${rank}</div>
+              <div class="nf-bag-name">${weapon ? getClassTitle(p) : 'เกราะทุกชุด'} +${rank} · ${weapon ? 'โจมตี' : 'ป้องกัน'} +${rank}</div>
               <div class="nf-bag-desc">${rank>=FORGE_CAP?'ระดับสูงสุด':'ใช้เศษโลหะ '+cost.scrap+' และแกนสัญญาณ '+cost.cores}</div>
               </div><button class="nf-mini-btn" data-forge="${slot}" ${ok?'':'disabled'}>ตีบวก</button></div>`;
           }).join('')}
@@ -361,6 +420,27 @@ export class NfPanels {
           this.render(state, false);
         });
         row.appendChild(btn);
+      } else if (def.category === 'consumable') {
+        const btn = document.createElement('button');
+        btn.className = 'nf-mini-btn';
+        btn.disabled = p.potionCd > 0;
+        btn.textContent = p.potionCd > 0 ? `${p.potionCd.toFixed(1)}s` : 'ใช้';
+        btn.addEventListener('click', () => {
+          this.cb.onUseConsumable(entry.itemId);
+          this.render(state, false);
+        });
+        row.appendChild(btn);
+      } else if (def.category === 'book') {
+        const known = p.learnedBooks.includes(entry.itemId);
+        const btn = document.createElement('button');
+        btn.className = 'nf-mini-btn';
+        btn.disabled = known;
+        btn.textContent = known ? 'เรียนแล้ว ✓' : '📖 เรียน';
+        btn.addEventListener('click', () => {
+          this.cb.onUseConsumable(entry.itemId);
+          this.render(state, false);
+        });
+        row.appendChild(btn);
       }
       bagList.appendChild(row);
     }
@@ -369,57 +449,112 @@ export class NfPanels {
   private renderSkills(state: WorldState): void {
     const p = state.player;
     const path = p.training.paths[p.weaponKind];
+    const job = p.training.jobs[p.weaponKind];
+    const jobSpec = JOB_PROMOTIONS[p.weaponKind];
     const d = getDerivedStats(p);
     const kit = getWeaponKit(p.weaponKind, p.sweepMod);
+
+    const canTier2 = job.tier === 1 && p.level >= JOB_TIER2_LEVEL && path.kills >= JOB_TIER2_KILLS;
+    const canTier3 = job.tier === 2 && p.level >= JOB_TIER3_LEVEL && path.kills >= JOB_TIER3_KILLS;
+
+    const jobCardHtml =
+      job.tier === 1
+        ? `
+        <div class="nf-bag-list">
+          <div class="nf-bag-row">
+            <div>
+              <div class="nf-bag-name">🎖️ ขั้น 2 สาย A: ${jobSpec.tier2A.nameTh}</div>
+              <div class="nf-bag-desc">${jobSpec.tier2A.descTh} (ต้องการ LV ${JOB_TIER2_LEVEL} · กำจัด ${JOB_TIER2_KILLS} ตัว)</div>
+            </div>
+            <button class="nf-mini-btn" data-promote="a" ${canTier2 ? '' : 'disabled'}>เลื่อนขั้น A</button>
+          </div>
+          <div class="nf-bag-row">
+            <div>
+              <div class="nf-bag-name">🎖️ ขั้น 2 สาย B: ${jobSpec.tier2B.nameTh}</div>
+              <div class="nf-bag-desc">${jobSpec.tier2B.descTh} (ต้องการ LV ${JOB_TIER2_LEVEL} · กำจัด ${JOB_TIER2_KILLS} ตัว)</div>
+            </div>
+            <button class="nf-mini-btn" data-promote="b" ${canTier2 ? '' : 'disabled'}>เลื่อนขั้น B</button>
+          </div>
+        </div>`
+        : job.tier === 2
+          ? `
+        <div class="nf-bag-list">
+          <div class="nf-bag-row">
+            <div>
+              <div class="nf-bag-name">👑 ขั้น 3 ปรมาจารย์: ${jobSpec.tier3.nameTh}</div>
+              <div class="nf-bag-desc">${jobSpec.tier3.descTh} (ต้องการ LV ${JOB_TIER3_LEVEL} · กำจัด ${JOB_TIER3_KILLS} ตัว)</div>
+            </div>
+            <button class="nf-mini-btn" data-promote="3" ${canTier3 ? '' : 'disabled'}>เลื่อนขั้น 3</button>
+          </div>
+        </div>`
+          : `<div class="nf-bag-row equipped"><div><div class="nf-bag-name">👑 อาชีพขั้นสูงสุด: ${jobSpec.tier3.nameTh}</div><div class="nf-bag-desc">${jobSpec.tier3.descTh}</div></div></div>`;
 
     const panel = document.createElement('div');
     panel.className = 'nf-side-panel';
     panel.innerHTML = `
       <div class="nf-panel-head">
-        <h2 class="nf-panel-title">⚡ ทักษะ & ค่าสถานะ [K]</h2>
+        <h2 class="nf-panel-title">⚡ อาชีพ, ทักษะ &amp; ค่าสถานะ [K]</h2>
         <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
       </div>
 
-      <div class="nf-section-lbl">${CLASSES[p.weaponKind]} · Lv.${p.level} · ชำนาญ ${path.kills} ตัว</div>
-      <div class="nf-bag-desc">สลับอาชีพด้วยอาวุธ [I] · ฝึกพื้นฐาน → เลือกบุกหรือรับ → ชำนาญจังหวะ</div>
+      <div class="nf-section-lbl">${getClassTitle(p)} (ขั้น ${job.tier}) · Lv.${p.level} · ชำนาญ ${path.kills} ตัว</div>
+      <div class="nf-bag-desc">คริ ${Math.round(d.critRate * 100)}% (×${d.critMult.toFixed(2)}) · แม่น ${d.accuracy} · หลบ ${d.evasion} · พลังสกิล +${d.skillPower}</div>
+      ${jobCardHtml}
+
+      <div class="nf-section-lbl">Skill Tree LV 1–100 (10 ขั้นประจำสายอาวุธ)</div>
       <div class="nf-bag-list">
-        ${NODES.map((node,i)=>{
-          const known = !!(path.mask & (1<<i));
-          const ready = canLearn(path.mask,i) && p.level>=node.level && path.kills>=node.kills;
-          return `<div class="nf-bag-row ${known?'equipped':''}">
+        ${NODES.map((node, i) => {
+          const known = !!(path.mask & (1 << i));
+          const ready = canLearn(path.mask, i) && p.level >= node.level && path.kills >= node.kills;
+          return `<div class="nf-bag-row ${known ? 'equipped' : ''}">
             <div><div class="nf-bag-name">${node.name} · ${node.text}</div>
             <div class="nf-bag-desc">Lv.${node.level} · กำจัดศัตรูใกล้ตัว ${node.kills} ตัว</div></div>
-            <button class="nf-mini-btn" data-learn="${i}" ${ready?'':'disabled'}>${known?'เรียนแล้ว':ready?'เรียน':'ล็อก'}</button>
+            <button class="nf-mini-btn" data-learn="${i}" ${ready ? '' : 'disabled'}>${known ? 'เรียนแล้ว' : ready ? 'เรียน' : 'ล็อก'}</button>
           </div>`;
         }).join('')}
       </div>
-      <button class="nf-mini-btn" data-learn="reset" ${path.mask?'':'disabled'}>เลือกสายใหม่ฟรี</button>
-      <div class="nf-section-lbl">แต้มสถานะคงเหลือ · ${p.statPoints} (คืนแต้มฟรีที่หุ่นซ้อม)</div>
+      <button class="nf-mini-btn" data-learn="reset" ${path.mask ? '' : 'disabled'}>เลือกสาย Skill Tree ใหม่ฟรี</button>
+
+      ${
+        p.learnedBooks.length > 0
+          ? `<div class="nf-section-lbl">📖 ตำราสกิลถาวรที่เรียนแล้ว (${p.learnedBooks.length}/4)</div>
+             <div class="nf-bag-desc">${p.learnedBooks.map((id) => escapeHtml(getItemDef(id)?.nameTh ?? id)).join(' · ')}</div>`
+          : ''
+      }
+
+      <div class="nf-section-lbl">ค่าสถานะ 4 สาย · แต้มคงเหลือ ${p.statPoints} (คืนฟรีที่หุ่นซ้อม)</div>
       <div class="nf-bag-list">
         <div class="nf-bag-row">
           <div>
-            <div class="nf-bag-name">💪 แรงโจมตี (${p.stats.power})</div>
-            <div class="nf-bag-desc">โบนัสดาเมจ: +${d.atkBonus} → <b style="color:#4ade80">+${d.atkBonus + 2}</b></div>
+            <div class="nf-bag-name">💪 STR แรงโจมตี (${p.stats.power})</div>
+            <div class="nf-bag-desc">ATK +${d.atkBonus} → <b style="color:#4ade80">+${d.atkBonus + 2}</b> · แรงคริ +0.5%</div>
           </div>
-          <button class="nf-mini-btn" data-stat="power" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 อัป</button>
+          <button class="nf-mini-btn" data-stat="power" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 STR</button>
         </div>
         <div class="nf-bag-row">
           <div>
-            <div class="nf-bag-name">🏃 ความคล่องตัว (${p.stats.agility})</div>
-            <div class="nf-bag-desc">ความเร็ว ${d.moveSpeed.toFixed(1)} → <b style="color:#4ade80">${(d.moveSpeed + (p.stats.agility<15?0.2:0)).toFixed(1)} m/s</b> · ฟื้นกำลัง +0.8/วิ</div>
+            <div class="nf-bag-name">🏃 DEX คล่องตัว/แม่น/คริ (${p.stats.agility})</div>
+            <div class="nf-bag-desc">แม่น ${d.accuracy} · หลบ ${d.evasion} · คริ +0.6% · เร็ว ${d.moveSpeed.toFixed(1)}m/s</div>
           </div>
-          <button class="nf-mini-btn" data-stat="agility" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 อัป</button>
+          <button class="nf-mini-btn" data-stat="agility" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 DEX</button>
         </div>
         <div class="nf-bag-row">
           <div>
-            <div class="nf-bag-name">🛡️ ความทนทาน (${p.stats.endurance})</div>
-            <div class="nf-bag-desc">HP สูงสุด: ${d.maxHp} → <b style="color:#4ade80">${d.maxHp + 14}</b></div>
+            <div class="nf-bag-name">🔮 INT คลื่นสัญญาณ (${p.stats.intellect ?? 0})</div>
+            <div class="nf-bag-desc">พลังสกิล +${d.skillPower} → <b style="color:#4ade80">+${d.skillPower + 3}</b> · กำลัง +3 · ฮีล/โล่ +2 · คริ +0.4%</div>
           </div>
-          <button class="nf-mini-btn" data-stat="endurance" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 อัป</button>
+          <button class="nf-mini-btn" data-stat="intellect" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 INT</button>
+        </div>
+        <div class="nf-bag-row">
+          <div>
+            <div class="nf-bag-name">🛡️ VIT ความทนทาน (${p.stats.endurance})</div>
+            <div class="nf-bag-desc">HP ${d.maxHp} → <b style="color:#4ade80">${d.maxHp + 14}</b> · DEF +0.7 · หลบ +0.3</div>
+          </div>
+          <button class="nf-mini-btn" data-stat="endurance" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 VIT</button>
         </div>
       </div>
 
-      <div class="nf-section-lbl">ดัดแปลงท่า [2] กวาดปากซอย & รอยเสียง (LV 3+)</div>
+      <div class="nf-section-lbl">ดัดแปลงท่า [2] กวาดปากซอย &amp; รอยเสียง (LV 3+)</div>
       <div class="nf-bag-list">
         <div class="nf-bag-row ${p.sweepMod === 'wide_arc' ? 'equipped' : ''}">
           <div>
@@ -448,7 +583,7 @@ export class NfPanels {
             (sp, i) => `
           <div class="nf-bag-row">
             <div>
-              <div class="nf-bag-name">[${i + 1}] ${sp.nameTh} (${sp.staminaCost} กำลัง · CD ${skillCooldown(p,sp.cooldown)} วิ)</div>
+              <div class="nf-bag-name">[${i + 1}] ${sp.nameTh} (${sp.staminaCost} กำลัง · CD ${skillCooldown(p, sp.cooldown)} วิ)</div>
               <div class="nf-bag-desc">${sp.descTh ?? ''}</div>
             </div>
           </div>`
@@ -459,8 +594,15 @@ export class NfPanels {
 
     this.root.appendChild(panel);
     panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
-    panel.querySelectorAll<HTMLButtonElement>('[data-learn]').forEach(btn=>{
-      btn.onclick = () => this.cb.onDevelop(btn.dataset.learn==='reset'?'reset':Number(btn.dataset.learn) as Choice);
+    panel.querySelectorAll<HTMLButtonElement>('[data-promote]').forEach((btn) => {
+      btn.onclick = () => {
+        const b = btn.dataset.promote;
+        this.cb.onPromoteJob(b === 'a' || b === 'b' ? b : undefined);
+        this.render(state, false);
+      };
+    });
+    panel.querySelectorAll<HTMLButtonElement>('[data-learn]').forEach((btn) => {
+      btn.onclick = () => this.cb.onDevelop(btn.dataset.learn === 'reset' ? 'reset' : (Number(btn.dataset.learn) as Choice));
     });
     panel.querySelectorAll<HTMLButtonElement>('[data-stat]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -507,7 +649,14 @@ export class NfPanels {
         <rect x="${mx(78)}" y="20" width="${mx(102)-mx(78)}" height="200" fill="#271934" stroke="#d8b4fe" />
         <text x="${mx(90)}" y="36" fill="#e9d5ff" font-size="10" text-anchor="middle" font-weight="700">5. ชานชาลาร้าง</text>
         <path d="M${mx(81)} 45H${mx(101)} M${mx(81)} 49H${mx(101)}" stroke="#d8b4fe" />
-        ${state.enemies.filter(e=>e.zone==='platform' && e.aiPhase!=='dead').map(e=>`<circle cx="${mx(e.x)}" cy="${mz(e.z)}" r="3" fill="#fb7185"/>`).join('')}
+        ${state.enemies
+          .filter((e) => e.aiPhase !== 'dead' && (e.zone === 'platform' || e.tier === 'elite' || e.tier === 'rare'))
+          .map((e) => {
+            const fill = e.tier === 'rare' ? '#e879f9' : e.tier === 'elite' ? '#facc15' : '#fb7185';
+            const r = e.tier === 'rare' ? 4.4 : e.tier === 'elite' ? 3.8 : 2.8;
+            return `<circle cx="${mx(e.x)}" cy="${mz(e.z)}" r="${r}" fill="${fill}"/>`;
+          })
+          .join('')}
 
         <circle cx="${mx(-14.4)}" cy="${mz(-9.9)}" r="4.5" fill="#ef4444" />
         <circle cx="${mx(-5.4)}" cy="${mz(2.2)}" r="4" fill="#38bdf8" />
@@ -530,13 +679,233 @@ export class NfPanels {
 
       <div style="font-size:13px;color:#cbd5e1;line-height:1.6;">
         <div>🌊 <b>ระดับน้ำท่าเรือ:</b> ${state.tideHigh ? '<span style="color:#fb7185">น้ำขึ้น (ทางไม้ต่ำจมน้ำ — ใช้สะพานกลาง)</span>' : '<span style="color:#4ade80">น้ำลง (เดินอ้อมทางไม้ต่ำเหนือ–ใต้ได้)</span>'}</div>
-        <div>🟡 ตัวคุณ (${p.x.toFixed(1)}m, ${p.z.toFixed(1)}m) · 🔵 เพื่อนในปาร์ตี้</div>
-        <div>🔴 ศัตรูบนชานชาลา · เดินไปทางตะวันออกจากท่าเรือเพื่อหาแกนสัญญาณ</div>
+        <div>🟡 ตัวคุณ (${p.x.toFixed(1)}m, ${p.z.toFixed(1)}m) · ⭐ จุดสีเหลือง = Elite · 💎 สีม่วง = Rare (LV 95)</div>
+      </div>
+
+      <div>
+        <div class="nf-section-lbl">⚡ วาร์ปด่วนข้ามโซน (ช่วงเลเวล LV 1–100)</div>
+        <div class="nf-bag-list">
+          {WARP_ROWS}
+        </div>
       </div>
     `;
 
+    const warpHtml = (['courtyard', 'market', 'futsal', 'pier', 'platform'] as const)
+      .map((z) => {
+        const info = ZONE_WARP_POINTS[z];
+        const unlocked = isZoneWarpUnlocked(state, z, p);
+        return `<div class="nf-bag-row ${unlocked ? '' : ''}">
+          <div>
+            <div class="nf-bag-name">${info.labelTh}</div>
+            <div class="nf-bag-desc">${unlocked ? 'ปลดล็อกแล้ว · วาร์ปทันที' : `ปลดล็อกที่ LV ${info.minLevel} หรือผ่านโซนก่อนหน้า`}</div>
+          </div>
+          <button class="nf-mini-btn" data-warp="${z}" ${unlocked ? '' : 'disabled'}>⚡ วาร์ป</button>
+        </div>`;
+      })
+      .join('');
+    panel.innerHTML = panel.innerHTML.replace('{WARP_ROWS}', warpHtml);
+
     this.root.appendChild(panel);
     panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
+    panel.querySelectorAll<HTMLButtonElement>('[data-warp]').forEach((btn) => {
+      btn.onclick = () => {
+        this.cb.onWarpZone(btn.dataset.warp as ZoneId);
+        this.cb.onClosePanel();
+      };
+    });
+  }
+
+  private renderShop(state: WorldState): void {
+    const p = state.player;
+    const eq = p.equipment;
+    const panel = document.createElement('div');
+    panel.className = 'nf-side-panel';
+    panel.innerHTML = `
+      <div class="nf-panel-head">
+        <h2 class="nf-panel-title">🛒 ร้านเสบียง &amp; ตำราสกิล</h2>
+        <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
+      </div>
+      <div class="nf-slot-card" style="border-color:#facc15;display:flex;justify-content:space-between;align-items:center;">
+        <span class="nf-slot-lbl">💰 เครดิตคลื่นในตัว</span>
+        <strong style="font-size:18px;color:#facc15;">${p.credits} ₡</strong>
+      </div>
+      <div>
+        <div class="nf-section-lbl">ซื้อไอเทม (ยา HP/กำลัง · แกนสัญญาณ · ตำราสกิล · ชุด)</div>
+        <div class="nf-bag-list" data-el="shop-buy"></div>
+      </div>
+      <div>
+        <div class="nf-section-lbl">ขายของในกระเป๋า (คืนเครดิตคลื่น · ขายได้เฉพาะของที่ไม่ได้สวมใส่)</div>
+        <div class="nf-bag-list" data-el="shop-sell"></div>
+      </div>
+    `;
+    this.root.appendChild(panel);
+    panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
+
+    const buyBox = panel.querySelector('[data-el="shop-buy"]')!;
+    for (const id of SHOP_ITEM_IDS) {
+      const def = getItemDef(id);
+      if (!def) continue;
+      const price = getItemBuyPrice(id);
+      const ownedEq = def.category === 'equipment' && getItemQty(state, id, p) > 0;
+      const row = document.createElement('div');
+      row.className = `nf-bag-row ${def.rarity}`;
+      row.innerHTML = `<div><div class="nf-bag-name">${escapeHtml(def.nameTh)} · <span style="color:#facc15">${price} ₡</span></div><div class="nf-bag-desc">${escapeHtml(def.descTh)}</div></div>`;
+      const btn = document.createElement('button');
+      btn.className = 'nf-mini-btn';
+      btn.disabled = ownedEq || p.credits < price;
+      btn.textContent = ownedEq ? 'มีแล้ว' : 'ซื้อ ×1';
+      btn.onclick = () => {
+        this.cb.onBuyItem(id, 1);
+        this.render(state, false);
+      };
+      row.appendChild(btn);
+      buyBox.appendChild(row);
+    }
+
+    const sellBox = panel.querySelector('[data-el="shop-sell"]')!;
+    let anySellable = false;
+    for (const entry of p.inventory) {
+      const def = getItemDef(entry.itemId);
+      if (!def || def.category === 'quest') continue;
+      const isEq =
+        eq.weapon === entry.itemId ||
+        eq.top === entry.itemId ||
+        eq.bottom === entry.itemId ||
+        eq.shoes === entry.itemId ||
+        eq.back === entry.itemId;
+      if (isEq || isSoulboundItem(entry.itemId)) continue;
+      const sellVal = getItemSellPrice(entry.itemId);
+      if (sellVal <= 0) continue;
+      anySellable = true;
+      const row = document.createElement('div');
+      row.className = 'nf-bag-row';
+      row.innerHTML = `<div><div class="nf-bag-name">${escapeHtml(def.nameTh)} ×${entry.qty}</div><div class="nf-bag-desc">ขายได้ชิ้นละ +${sellVal} ₡</div></div>`;
+      const btn = document.createElement('button');
+      btn.className = 'nf-mini-btn';
+      btn.textContent = `ขาย +${sellVal} ₡`;
+      btn.onclick = () => {
+        this.cb.onSellItem(entry.itemId, 1);
+        this.render(state, false);
+      };
+      row.appendChild(btn);
+      sellBox.appendChild(row);
+    }
+    if (!anySellable) {
+      sellBox.innerHTML = `<div class="nf-bag-desc">ยังไม่มีไอเทมที่ถอดไว้สำหรับขาย</div>`;
+    }
+  }
+
+  private renderStorage(state: WorldState): void {
+    const p = state.player;
+    const eq = p.equipment;
+    const panel = document.createElement('div');
+    panel.className = 'nf-side-panel';
+    panel.innerHTML = `
+      <div class="nf-panel-head">
+        <h2 class="nf-panel-title">🗄️ ตู้ฝากของวิทยาลัย (${p.storage.length}/30)</h2>
+        <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
+      </div>
+      <div>
+        <div class="nf-section-lbl">ของในตู้ฝากของ (ถอนกลับเข้ากระเป๋า)</div>
+        <div class="nf-bag-list" data-el="st-items"></div>
+      </div>
+      <div>
+        <div class="nf-section-lbl">ของในกระเป๋า (ฝากเข้าตู้ · เฉพาะของที่ไม่ได้สวมใส่)</div>
+        <div class="nf-bag-list" data-el="st-bag"></div>
+      </div>
+    `;
+    this.root.appendChild(panel);
+    panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
+
+    const stBox = panel.querySelector('[data-el="st-items"]')!;
+    if (p.storage.length === 0) {
+      stBox.innerHTML = `<div class="nf-bag-desc">ยังไม่มีของฝากไว้ในตู้</div>`;
+    } else {
+      for (const entry of p.storage) {
+        const def = getItemDef(entry.itemId);
+        if (!def) continue;
+        const row = document.createElement('div');
+        row.className = `nf-bag-row ${def.rarity}`;
+        row.innerHTML = `<div><div class="nf-bag-name">${escapeHtml(def.nameTh)} ×${entry.qty}</div><div class="nf-bag-desc">${escapeHtml(def.descTh)}</div></div>`;
+        const btn = document.createElement('button');
+        btn.className = 'nf-mini-btn';
+        btn.textContent = entry.qty > 1 ? `ถอนทั้งหมด (${entry.qty})` : 'ถอน';
+        btn.onclick = () => {
+          this.cb.onStorageWithdraw(entry.itemId, entry.qty);
+          this.render(state, false);
+        };
+        row.appendChild(btn);
+        stBox.appendChild(row);
+      }
+    }
+
+    const bagBox = panel.querySelector('[data-el="st-bag"]')!;
+    let anyDep = false;
+    for (const entry of p.inventory) {
+      const def = getItemDef(entry.itemId);
+      if (!def || def.category === 'quest') continue;
+      const isEq =
+        eq.weapon === entry.itemId ||
+        eq.top === entry.itemId ||
+        eq.bottom === entry.itemId ||
+        eq.shoes === entry.itemId ||
+        eq.back === entry.itemId;
+      if (isEq || isSoulboundItem(entry.itemId)) continue;
+      anyDep = true;
+      const row = document.createElement('div');
+      row.className = 'nf-bag-row';
+      row.innerHTML = `<div><div class="nf-bag-name">${escapeHtml(def.nameTh)} ×${entry.qty}</div><div class="nf-bag-desc">${escapeHtml(def.descTh)}</div></div>`;
+      const btn = document.createElement('button');
+      btn.className = 'nf-mini-btn';
+      btn.textContent = entry.qty > 1 ? `ฝาก ×1` : 'ฝากเข้าตู้';
+      btn.onclick = () => {
+        this.cb.onStorageDeposit(entry.itemId, 1);
+        this.render(state, false);
+      };
+      row.appendChild(btn);
+      bagBox.appendChild(row);
+    }
+    if (!anyDep) {
+      bagBox.innerHTML = `<div class="nf-bag-desc">ไม่มีไอเทมที่ฝากได้</div>`;
+    }
+  }
+
+  private renderControls(state: WorldState): void {
+    const cfg = this.cb.getControls();
+    const panel = document.createElement('div');
+    panel.className = 'nf-side-panel';
+    panel.innerHTML = `
+      <div class="nf-panel-head">
+        <h2 class="nf-panel-title">⚙️ ตั้งค่าปุ่มควบคุม &amp; ช่องคีย์ลัด</h2>
+        <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
+      </div>
+      <div class="nf-bag-desc">คลิกปุ่มด้านขวาแล้วกดคีย์บอร์ดที่ต้องการเพื่อตั้งค่าใหม่ · และสามารถ <b>ลากสกิลสลับช่อง 1–4</b> บนแถบ Hotbar ด้านล่างได้โดยตรง!</div>
+      <div class="nf-bag-list" data-el="bind-list"></div>
+      <button class="nf-secondary-btn" data-act="reset-keys">🔄 คืนค่าปุ่มควบคุมและลำดับ Hotbar เริ่มต้น</button>
+    `;
+    this.root.appendChild(panel);
+    panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
+    panel.querySelector('[data-act="reset-keys"]')?.addEventListener('click', () => {
+      this.capturingAction = null;
+      this.cb.onUpdateControls(defaultControls());
+      this.render(state, false);
+    });
+
+    const list = panel.querySelector('[data-el="bind-list"]')!;
+    for (const action of Object.keys(CONTROL_LABELS_TH) as ControlAction[]) {
+      const row = document.createElement('div');
+      row.className = `nf-bag-row ${this.capturingAction === action ? 'equipped' : ''}`;
+      row.innerHTML = `<div><div class="nf-bag-name">${CONTROL_LABELS_TH[action]}</div></div>`;
+      const btn = document.createElement('button');
+      btn.className = 'nf-mini-btn';
+      btn.textContent = this.capturingAction === action ? 'กดปุ่มใหม่...' : `[${formatKeyCode(cfg.keys[action])}]`;
+      btn.onclick = () => {
+        this.capturingAction = action;
+        this.render(state, false);
+      };
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
   }
 
   private renderCoop(state: WorldState): void {

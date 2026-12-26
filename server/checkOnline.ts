@@ -153,6 +153,16 @@ try {
   }
   host.send('cmd',{command:{type:'selectTarget',enemyId:null}});
   console.log('Walk to target and stop to attack confirmed on all clients');
+  // เดินไปคุยกับพี่บัวเพื่อทดสอบบันทึกภารกิจออนไลน์ถาวร + ซื้อยาที่ลุงเมฆ + ฝากของเข้าตู้!
+  host.send('cmd',{command:{type:'clickGround',x:-5.4,z:2.2}});
+  await until(()=>Math.hypot((host.world?.players[0].x ?? 0)+5.4,(host.world?.players[0].z ?? 0)-2.2)<1.8,'reach bua',10000);
+  host.send('cmd',{command:{type:'interact'}});
+  await until(()=>host.world?.questStage==='practice_trace','quest persisted online',6000);
+  host.send('cmd',{command:{type:'clickGround',x:-15.6,z:10.6}});
+  await until(()=>Math.hypot((host.world?.players[0].x ?? 0)+15.6,(host.world?.players[0].z ?? 0)-10.6)<1.8,'reach locker',10000);
+  host.send('cmd',{command:{type:'storageDeposit',itemId:'potion_hp_sm',qty:1}});
+  await until(()=>Boolean(host.world?.players[0].storage?.some(s=>s.itemId==='potion_hp_sm')),'locker deposit online',6000);
+  console.log('Online quest progress and storage locker confirmed');
   host.send('community',{action:'club',value:'ชมรมทดสอบ'});
   await until(()=> host.board?.self.club==='ชมรมทดสอบ','club');
   await wait(200);
@@ -191,7 +201,9 @@ try {
   assert.equal(returning.board!.self.club,'ชมรมทดสอบ');
   assert.equal(returning.board!.self.wins,1);
   assert(returning.world!.players[0].inventory.some(item=>item.itemId==='top_relay_champ'));
-  console.log('Character, club, win and shirt restored after restart');
+  assert.equal(returning.world!.questStage,'practice_trace');
+  assert(returning.world!.players[0].storage.some(item=>item.itemId==='potion_hp_sm'));
+  console.log('Character, club, win, shirt, quest progress and storage locker restored after restart');
 } finally {
   for (const c of clients) c.ws.close();
   await stop();
