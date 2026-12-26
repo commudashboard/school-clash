@@ -36,7 +36,11 @@ export type SfxName =
   | 'victory'
   | 'defeat'
   | 'click'
-  | 'denied';
+  | 'denied'
+  | 'relaySwitch'
+  | 'relayPulse';
+
+export type BgmMode = 'none' | 'safe' | 'combat' | 'boss' | 'relay';
 
 interface GlideRecipe {
   kind: 'glide' | 'noise';
@@ -103,7 +107,68 @@ const RECIPES: Record<SfxName, SfxRecipe> = {
   victory: { kind: 'notes', wave: 'triangle', notes: [523.25, 659.25, 783.99, 1046.5], ms: 520, gain: 0.14, group: 'result', cooldownMs: 200 },
   defeat: { kind: 'notes', wave: 'triangle', notes: [392, 329.63, 261.63, 196], ms: 540, gain: 0.13, group: 'result', cooldownMs: 200 },
   click: { kind: 'glide', wave: 'sine', startHz: 1050, endHz: 640, ms: 28, gain: 0.08, group: 'ui', cooldownMs: 35 },
-  denied: { kind: 'notes', wave: 'triangle', notes: [220, 146.83], ms: 140, gain: 0.12, group: 'ui', cooldownMs: 90 }
+  denied: { kind: 'notes', wave: 'triangle', notes: [220, 146.83], ms: 140, gain: 0.12, group: 'ui', cooldownMs: 90 },
+  relaySwitch: { kind: 'notes', wave: 'square', notes: [260, 520, 780], ms: 180, gain: 0.14, group: 'fx', cooldownMs: 120 },
+  relayPulse: { kind: 'glide', wave: 'triangle', filterType: 'bandpass', filterHz: 950, startHz: 680, endHz: 95, ms: 210, gain: 0.20, group: 'fx', cooldownMs: 90 }
+};
+
+interface BgmPattern {
+  stepMs: number;
+  wave: OscillatorType;
+  filterHz: number;
+  notes: readonly number[];
+  noteDur: number;
+  noteGain: number;
+  rainGain: number;
+  accentEvery: number;
+  accentRatio: number;
+}
+
+const BGM_PATTERNS: Record<Exclude<BgmMode, 'none'>, BgmPattern> = {
+  safe: {
+    stepMs: 760,
+    wave: 'triangle',
+    filterHz: 780,
+    notes: [146.83, 220.0, 349.23, 329.63, 261.63, 196.0, 220.0, 174.61],
+    noteDur: 0.64,
+    noteGain: 0.065,
+    rainGain: 0.026,
+    accentEvery: 4,
+    accentRatio: 1.5
+  },
+  combat: {
+    stepMs: 380,
+    wave: 'sawtooth',
+    filterHz: 620,
+    notes: [73.42, 73.42, 87.31, 98.0, 110.0, 98.0, 87.31, 82.41],
+    noteDur: 0.28,
+    noteGain: 0.058,
+    rainGain: 0.022,
+    accentEvery: 4,
+    accentRatio: 2.0
+  },
+  boss: {
+    stepMs: 240,
+    wave: 'sawtooth',
+    filterHz: 860,
+    notes: [73.42, 77.78, 73.42, 55.0, 58.27, 55.0, 49.0, 55.0],
+    noteDur: 0.19,
+    noteGain: 0.072,
+    rainGain: 0.014,
+    accentEvery: 4,
+    accentRatio: 2.0
+  },
+  relay: {
+    stepMs: 220,
+    wave: 'triangle',
+    filterHz: 1120,
+    notes: [82.41, 98.0, 110.0, 123.47, 146.83, 123.47, 110.0, 98.0],
+    noteDur: 0.17,
+    noteGain: 0.068,
+    rainGain: 0.012,
+    accentEvery: 2,
+    accentRatio: 2.0
+  }
 };
 
 function createNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -121,13 +186,38 @@ function createNoiseBuffer(ctx: AudioContext): AudioBuffer {
   return buf;
 }
 
+function createAmbientRainBuffer(ctx: AudioContext): AudioBuffer {
+  const sr = ctx.sampleRate || 44100;
+  const len = Math.max(1, Math.floor(sr * 2.0));
+  const buf = ctx.createBuffer(1, len, sr);
+  const data = buf.getChannelData(0);
+  let s = 0x13579bdf;
+  let last = 0;
+  for (let i = 0; i < len; i++) {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const white = (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+    // กรองเป็นเสียงลม-ฝนตกพรำยามค่ำนุ่มๆ ไม่บาดหู
+    last = (last + 0.06 * white) / 1.06;
+    data[i] = Math.max(-1, Math.min(1, last * 2.4));
+  }
+  return buf;
+}
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private bgmGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainSource: AudioBufferSourceNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
   private lastPlayed = new Map<SfxName, number>();
   private activeCount = 0;
+  private bgmMode: BgmMode = 'none';
+  private bgmStep = 0;
+  private bgmTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     try {
@@ -147,10 +237,116 @@ class SoundEngine {
       this.masterGain.gain.value = this.muted ? 0.0001 : MASTER_GAIN;
       this.masterGain.connect(this.ctx.destination);
       this.noiseBuffer = createNoiseBuffer(this.ctx);
+
+      this.bgmGain = this.ctx.createGain();
+      this.bgmGain.gain.value = 0.42;
+      this.bgmGain.connect(this.masterGain);
+
+      // เสียงบรรยากาศลานวิทยุหลังฝนตก (ลูปเบาๆ ผ่านฟิลเตอร์ Lowpass)
+      const rainFilter = this.ctx.createBiquadFilter();
+      rainFilter.type = 'lowpass';
+      rainFilter.frequency.value = 440;
+      this.rainGain = this.ctx.createGain();
+      this.rainGain.gain.value = 0.0001;
+      const rainSrc = this.ctx.createBufferSource();
+      rainSrc.buffer = createAmbientRainBuffer(this.ctx);
+      rainSrc.loop = true;
+      rainSrc.connect(rainFilter);
+      rainFilter.connect(this.rainGain);
+      this.rainGain.connect(this.bgmGain);
+      rainSrc.start();
+      this.rainSource = rainSrc;
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
     }
+    this.syncBgmLoop();
+  }
+
+  public getBgmMode(): BgmMode {
+    return this.bgmMode;
+  }
+
+  public setBgmMode(mode: BgmMode): void {
+    if (mode === this.bgmMode) return;
+    this.bgmMode = mode;
+    this.bgmStep = 0;
+    this.syncBgmLoop();
+  }
+
+  private syncBgmLoop(): void {
+    if (this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+    if (!this.ctx || !this.bgmGain) return;
+
+    if (this.bgmMode === 'none') {
+      if (this.rainGain) {
+        this.rainGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.25);
+      }
+      return;
+    }
+
+    const pat = BGM_PATTERNS[this.bgmMode];
+    if (this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(pat.rainGain, this.ctx.currentTime, 0.35);
+    }
+
+    this.bgmTimer = setInterval(() => {
+      if (this.muted || !this.ctx || !this.bgmGain || this.ctx.state !== 'running') return;
+      if (this.bgmMode === 'none') return;
+      const p = BGM_PATTERNS[this.bgmMode];
+      const hz = p.notes[this.bgmStep % p.notes.length];
+      const isAccent = this.bgmStep % p.accentEvery === 0;
+      this.bgmStep = (this.bgmStep + 1) % 64;
+
+      const t0 = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const flt = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = p.wave;
+      osc.frequency.setValueAtTime(hz, t0);
+      flt.type = 'lowpass';
+      flt.frequency.setValueAtTime(p.filterHz, t0);
+
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(p.noteGain, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + p.noteDur);
+
+      osc.connect(flt);
+      flt.connect(g);
+      g.connect(this.bgmGain);
+      osc.start(t0);
+      osc.stop(t0 + p.noteDur + 0.02);
+
+      if (isAccent) {
+        const chime = this.ctx.createOscillator();
+        const cg = this.ctx.createGain();
+        chime.type = 'sine';
+        chime.frequency.setValueAtTime(hz * p.accentRatio, t0);
+        cg.gain.setValueAtTime(0.0001, t0);
+        cg.gain.exponentialRampToValueAtTime(p.noteGain * 0.45, t0 + 0.015);
+        cg.gain.exponentialRampToValueAtTime(0.0001, t0 + p.noteDur * 0.9);
+        chime.connect(cg);
+        cg.connect(this.bgmGain);
+        chime.start(t0);
+        chime.stop(t0 + p.noteDur + 0.02);
+      }
+    }, pat.stepMs);
+  }
+
+  public dispose(): void {
+    if (this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+    try {
+      this.rainSource?.stop();
+    } catch {
+      // ignore
+    }
+    this.rainSource = null;
   }
 
   public isMuted(): boolean {

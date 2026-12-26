@@ -11,6 +11,7 @@ export class NfCameraController {
   public distance = 13.6;
   public readonly pitchDeg = 40;
   public inspectionMode = false;
+  public inspectionYawOffset = 0;
 
   private currentFocus = new THREE.Vector3(-13.5, 1.1, 9.2);
   private currentDist = 13.6;
@@ -59,10 +60,16 @@ export class NfCameraController {
   ): void {
     const smooth = Math.min(1, dt * 8.5);
 
+    if (!this.inspectionMode && this.inspectionYawOffset !== 0) {
+      this.inspectionYawOffset = 0;
+    }
+
     const desiredDist = this.inspectionMode ? 4.35 : this.distance;
     const desiredPitch = this.inspectionMode ? (15 * Math.PI) / 180 : (this.pitchDeg * Math.PI) / 180;
-    // โหมดเปิดกระเป๋า/สร้างตัวละคร หันกล้องเข้าด้านหน้าตัวละครเฉียง 20° ให้เห็นชุดเสื้อกางเกงชัดเต็มตา
-    const desiredYaw = this.inspectionMode ? Math.atan2(Math.cos(heroFacingAngle), Math.sin(heroFacingAngle)) + 0.35 : this.yaw;
+    // โหมดเปิดกระเป๋า/สร้างตัวละคร หันกล้องเข้าด้านหน้าตัวละครเฉียง 20° + รองรับหมุนรอบตัวโดยไม่ชน Snapshot เซิร์ฟเวอร์ Co-op
+    const desiredYaw = this.inspectionMode
+      ? Math.atan2(Math.cos(heroFacingAngle), Math.sin(heroFacingAngle)) + 0.35 + this.inspectionYawOffset
+      : this.yaw;
 
     this.currentDist += (desiredDist - this.currentDist) * smooth;
     this.currentPitch += (desiredPitch - this.currentPitch) * smooth;

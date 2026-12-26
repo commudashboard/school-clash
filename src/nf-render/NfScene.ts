@@ -207,7 +207,7 @@ function makeSignTexture(text: string, bg: string, border: string, fg: string): 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = fg;
-  ctx.fillText(text, 256, 58);
+  ctx.fillText(text, 256, 58, 468);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -399,36 +399,140 @@ export class NfSceneRenderer {
       }
 
       if (ob.id.startsWith('fence_') || ob.id.startsWith('futsal_wall') || ob.id.startsWith('pier_gate')) {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 2.3, d), fenceMat.clone());
-        wall.position.set(cx, 1.15, cz);
-        wall.castShadow = true;
-        this.scene.add(wall);
-        this.occluders.push(wall);
+        // รั้วโครงเหล็ก+ฐานปูน+แผงตะแกรงโปร่ง มองเห็นเป้าหมายโซนถัดไปได้จากจุดที่ยืน!
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(w, 0.52, d), concreteMat.clone());
+        curb.position.set(cx, 0.26, cz);
+        curb.castShadow = true;
+        this.scene.add(curb);
+
+        const meshMat = new THREE.MeshStandardMaterial({
+          color: 0x334155,
+          metalness: 0.72,
+          roughness: 0.42,
+          transparent: true,
+          opacity: 0.52
+        });
+        const infill = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 1.55, d * 0.45), meshMat);
+        infill.position.set(cx, 1.3, cz);
+        this.scene.add(infill);
+        this.occluders.push(infill);
+
+        const topRail = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.1, d + 0.06), steelMat);
+        topRail.position.set(cx, 2.12, cz);
+        this.scene.add(topRail);
+
+        const span = Math.max(w, d);
+        const alongX = w >= d;
+        const postCount = Math.max(2, Math.floor(span / 2.4) + 1);
+        for (let i = 0; i < postCount; i++) {
+          const t = postCount === 1 ? 0.5 : i / (postCount - 1);
+          const px = alongX ? ob.minX + t * w : cx;
+          const pz = alongX ? cz : ob.minZ + t * d;
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 2.15, 6), steelMat);
+          post.position.set(px, 1.08, pz);
+          this.scene.add(post);
+        }
         continue;
       }
 
       if (ob.id === 'mek_shop' || ob.id === 'radio_booth' || ob.id === 'pier_warehouse') {
-        const h = ob.id === 'mek_shop' ? 3.5 : ob.id === 'pier_warehouse' ? 4.2 : 2.9;
-        const bldg = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), concreteMat.clone());
+        const h = ob.id === 'mek_shop' ? 3.5 : ob.id === 'pier_warehouse' ? 4.2 : 3.0;
+        const isPier = ob.id === 'pier_warehouse';
+        const isMek = ob.id === 'mek_shop';
+        const wallColor = isMek ? 0x383238 : isPier ? 0x24343e : 0x2c3648;
+        const accentHex = isMek ? 0xf97316 : isPier ? 0x4ade80 : 0x38bdf8;
+        const winGlowHex = isMek ? 0xfdba74 : isPier ? 0x86efac : 0x7dd3fc;
+
+        // ฐานปูนยกขอบ + ตัวอาคาร
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.28, d + 0.24), concreteMat);
+        plinth.position.set(cx, 0.14, cz);
+        this.scene.add(plinth);
+
+        const bldgMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.84, metalness: 0.14 });
+        const bldg = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldgMat);
         bldg.position.set(cx, h * 0.5, cz);
         bldg.castShadow = true;
         bldg.receiveShadow = true;
         this.scene.add(bldg);
         this.occluders.push(bldg);
 
-        const signTex = ob.id === 'mek_shop'
+        // หลังคาเมทัลชีทลาดเอียง + กันสาดเหล็กยื่นด้านหน้า
+        const roofMat = new THREE.MeshStandardMaterial({ color: isMek ? 0x432a1d : isPier ? 0x163238 : 0x1e293b, roughness: 0.58, metalness: 0.52 });
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.75, 0.24, d + 0.75), roofMat);
+        roof.position.set(cx, h + 0.14, cz);
+        roof.rotation.z = isPier ? 0 : -0.06;
+        roof.rotation.x = isPier ? 0.06 : 0;
+        roof.castShadow = true;
+        this.scene.add(roof);
+        this.occluders.push(roof);
+
+        // แถบไฟนีออนขอบหลังคา + หน้าต่างกระจกเรืองแสง + ประตูม้วนเหล็ก
+        const neonBar = new THREE.Mesh(
+          new THREE.BoxGeometry(isPier ? w + 0.4 : 0.1, 0.1, isPier ? 0.1 : d + 0.4),
+          new THREE.MeshBasicMaterial({ color: accentHex })
+        );
+        neonBar.position.set(isPier ? cx : ob.maxX + 0.34, h + 0.02, isPier ? ob.maxZ + 0.34 : cz);
+        this.scene.add(neonBar);
+
+        const winMat = new THREE.MeshStandardMaterial({
+          color: winGlowHex,
+          emissive: winGlowHex,
+          emissiveIntensity: 0.85,
+          roughness: 0.22
+        });
+        if (isPier) {
+          // โกดังท่าเรือ: ประตูม้วนเหล็กลูกฟูก + ช่องไฟด้านข้าง
+          const door = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.35, 0.12), steelMat);
+          door.position.set(cx - 0.6, 1.22, ob.maxZ + 0.05);
+          this.scene.add(door);
+          const win = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.0, 0.1), winMat);
+          win.position.set(cx + 1.9, 1.9, ob.maxZ + 0.05);
+          this.scene.add(win);
+        } else {
+          // ร้านลุงเมฆ & ป้อมวิทยุ: หน้าต่างไฟสว่างด้านหน้า (+X) + กันสาดยื่น
+          const win1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.15, d * 0.42), winMat);
+          win1.position.set(ob.maxX + 0.05, 1.68, cz - d * 0.18);
+          this.scene.add(win1);
+          const door = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.1, 1.25), steelMat);
+          door.position.set(ob.maxX + 0.05, 1.05, cz + d * 0.24);
+          this.scene.add(door);
+          const awning = new THREE.Mesh(
+            new THREE.BoxGeometry(1.15, 0.1, d * 0.92),
+            (isMek ? tarpOrangeMat : tarpBlueMat).clone()
+          );
+          awning.position.set(ob.maxX + 0.52, 2.48, cz);
+          awning.rotation.z = -0.22;
+          this.scene.add(awning);
+          this.occluders.push(awning);
+        }
+
+        // จานรับสัญญาณวิทยุบนหลังคาหน่วยวิทยุชุมชน
+        if (ob.id === 'radio_booth') {
+          const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.1, 8), steelMat);
+          mast.position.set(cx - 0.8, h + 1.1, cz);
+          this.scene.add(mast);
+          const dish = new THREE.Mesh(
+            new THREE.SphereGeometry(0.55, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.45),
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.65, roughness: 0.35, side: THREE.DoubleSide })
+          );
+          dish.position.set(cx - 0.65, h + 1.55, cz);
+          dish.rotation.z = -0.8;
+          this.scene.add(dish);
+        }
+
+        const signTex = isMek
           ? makeSignTexture('🔧 ร้านซ่อมลุงเมฆ', '#1c120a', '#f97316', '#fed7aa')
-          : ob.id === 'pier_warehouse'
+          : isPier
             ? makeSignTexture('⚓ ท่าเรือศิลาเวหา', '#082026', '#4ade80', '#dcfce7')
             : makeSignTexture('📻 หน่วยวิทยุชุมชน 22.17', '#0c1628', '#38bdf8', '#e0f2fe');
         const sign = new THREE.Mesh(
           new THREE.PlaneGeometry(3.8, 0.85),
           new THREE.MeshBasicMaterial({ map: signTex })
         );
-        if (ob.id === 'pier_warehouse') {
-          sign.position.set(cx, h - 0.65, ob.maxZ + 0.08);
+        if (isPier) {
+          sign.position.set(cx, h - 0.55, ob.maxZ + 0.1);
         } else {
-          sign.position.set(ob.maxX + 0.08, h - 0.55, cz);
+          sign.position.set(ob.maxX + 0.1, h - 0.48, cz);
           sign.rotation.y = Math.PI * 0.5;
         }
         this.scene.add(sign);
@@ -438,12 +542,77 @@ export class NfSceneRenderer {
       if (ob.id === 'pier_container_s') {
         const container = new THREE.Mesh(
           new THREE.BoxGeometry(w, 2.7, d),
-          new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.65, metalness: 0.45 })
+          new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.62, metalness: 0.48 })
         );
         container.position.set(cx, 1.35, cz);
         container.castShadow = true;
         this.scene.add(container);
         this.occluders.push(container);
+        // ซี่ลอนเหล็กตู้คอนเทนเนอร์ + แถบเตือนสีเหลือง
+        const ribMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.55, metalness: 0.55 });
+        const ribs = Math.max(4, Math.floor(w / 0.55));
+        for (let i = 0; i < ribs; i++) {
+          const rx = ob.minX + 0.25 + (i / (ribs - 1)) * (w - 0.5);
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.5, d + 0.08), ribMat);
+          rib.position.set(rx, 1.35, cz);
+          this.scene.add(rib);
+        }
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.16, d + 0.06), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+        trim.position.set(cx, 2.66, cz);
+        this.scene.add(trim);
+        continue;
+      }
+
+      if (ob.id === 'party_board_stand') {
+        // กระดานนัดทีมอาสาพร้อมเสาคู่ ใบปลิว และไฟส่องหัวกระดาน
+        for (const ox of [-w * 0.42, w * 0.42]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 2.4, 8), steelMat);
+          post.position.set(cx + ox, 1.2, cz);
+          this.scene.add(post);
+        }
+        const board = new THREE.Mesh(
+          new THREE.BoxGeometry(w, 1.35, 0.16),
+          new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.8 })
+        );
+        board.position.set(cx, 1.62, cz);
+        board.castShadow = true;
+        this.scene.add(board);
+        const flyerColors = [0xfef08a, 0x7dd3fc, 0x86efac, 0xfdba74];
+        for (let i = 0; i < 4; i++) {
+          const flyer = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.45, 0.58),
+            new THREE.MeshBasicMaterial({ color: flyerColors[i] })
+          );
+          flyer.position.set(cx - w * 0.32 + i * (w * 0.21), 1.65 + (i % 2 === 0 ? 0.1 : -0.1), cz + 0.09);
+          this.scene.add(flyer);
+        }
+        const lampBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.8, 0.08, 0.18), new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+        lampBar.position.set(cx, 2.34, cz + 0.12);
+        this.scene.add(lampBar);
+        continue;
+      }
+
+      if (ob.id === 'locker_bank') {
+        // ตู้ฝากของเหล็กนักเรียนพร้อมบานประตูและมือจับ
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(w, 2.1, d),
+          new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.68, roughness: 0.38 })
+        );
+        body.position.set(cx, 1.05, cz);
+        body.castShadow = true;
+        this.scene.add(body);
+        const doors = Math.max(3, Math.floor(Math.max(w, d) / 0.65));
+        const alongX = w >= d;
+        for (let i = 0; i < doors; i++) {
+          const t = (i + 0.5) / doors;
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.06), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85 }));
+          handle.position.set(
+            alongX ? ob.minX + t * w : ob.maxX + 0.04,
+            1.15,
+            alongX ? ob.maxZ + 0.04 : ob.minZ + t * d
+          );
+          this.scene.add(handle);
+        }
         continue;
       }
 
@@ -626,9 +795,73 @@ export class NfSceneRenderer {
       this.scene.add(pt);
       this.alleyLamps.push({ light: pt, x: lx, baseIntensity: intensity });
 
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), new THREE.MeshBasicMaterial({ color }));
-      bulb.position.set(lx, ly + 0.15, lz);
+      // เสาไฟเหล็กพร้อมแขนกิ่งโคมไฟ (ไม่ปล่อยหลอดไฟลอยกลางอากาศ!)
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, ly + 0.35, 8), steelMat);
+      pole.position.set(lx, (ly + 0.35) * 0.5, lz - (lz >= 0 ? -0.35 : 0.35));
+      this.scene.add(pole);
+
+      const hood = new THREE.Mesh(
+        new THREE.ConeGeometry(0.32, 0.22, 10),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.35 })
+      );
+      hood.position.set(lx, ly + 0.28, lz);
+      this.scene.add(hood);
+
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color }));
+      bulb.position.set(lx, ly + 0.14, lz);
       this.scene.add(bulb);
+    }
+
+    // แอ่งน้ำขังสะท้อนแสงจันทร์หลังฝนหยุดในลานวิทยุ ตลาดใต้ราง และชานชาลา
+    const puddleMat = new THREE.MeshStandardMaterial({
+      color: 0x1d4ed8,
+      emissive: 0x0c2d5c,
+      emissiveIntensity: 0.55,
+      roughness: 0.14,
+      metalness: 0.18,
+      transparent: true,
+      opacity: 0.32,
+      polygonOffset: true,
+      polygonOffsetFactor: -1
+    });
+    const puddleRimMat = new THREE.MeshBasicMaterial({
+      color: 0x60a5fa,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false
+    });
+    for (const [px, pz, rx, rz] of [
+      [-11.2, 4.2, 1.55, 1.05],
+      [-7.5, -1.8, 1.35, 0.88],
+      [11.4, 3.6, 1.65, 1.0],
+      [21.0, -3.5, 1.4, 0.95],
+      [88.5, 1.8, 1.55, 0.92]
+    ]) {
+      const pg = new THREE.CircleGeometry(1, 20);
+      pg.rotateX(-Math.PI / 2);
+      const puddle = new THREE.Mesh(pg, puddleMat);
+      puddle.scale.set(rx, 1, rz);
+      puddle.position.set(px, 0.015, pz);
+      this.scene.add(puddle);
+
+      const glint = new THREE.Mesh(pg, puddleRimMat);
+      glint.scale.set(rx * 0.58, 1, rz * 0.42);
+      glint.position.set(px + rx * 0.12, 0.018, pz - rz * 0.12);
+      this.scene.add(glint);
+    }
+
+    // ป้ายไฟดิจิทัลชานชาลาร้าง 22:17 · สาย 05 (โซน 5 — จัดระดับให้อยู่ในกรอบสายตาชัดเจน)
+    const platSignTex = makeSignTexture('🚆 22:17 · ชานชาลาร้าง สาย 05', '#150c24', '#c084fc', '#f3e8ff');
+    const platSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.4, 0.92),
+      new THREE.MeshBasicMaterial({ map: platSignTex, side: THREE.DoubleSide })
+    );
+    platSign.position.set(92.0, 2.95, -5.2);
+    this.scene.add(platSign);
+    for (const ox of [-2.0, 2.0]) {
+      const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.0, 6), steelMat);
+      hanger.position.set(92.0 + ox, 1.5, -5.2);
+      this.scene.add(hanger);
     }
 
     // โกลฟุตซอล

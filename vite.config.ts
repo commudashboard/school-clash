@@ -10,6 +10,16 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: false
+    sourcemap: false,
+    chunkSizeWarningLimit: 750,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three/examples')) return 'three-loaders';
+          if (id.includes('node_modules/three')) return 'three-core';
+          return undefined;
+        }
+      }
+    }
   }
 });

@@ -2,7 +2,8 @@
 // เชื่อม Pure Simulation (src/nf) + Authoritative Co-op Client (netClient) + Three.js 3D World + Thai UI + WebAudio SFX
 
 import './nf-ui/nf.css';
-import { sfx } from './audio/sfx';
+import { sfx, type BgmMode } from './audio/sfx';
+import { getZoneAt } from './nf/data/mapData';
 import { NfCoopClient, type NetStatus } from './nf/netClient';
 import {
   hasLocalSave,
@@ -104,6 +105,12 @@ function playWorldEvents(events: readonly WorldEvent[], hud: NfHud, panels: NfPa
       case 'breakerFlipped':
         sfx.play('breaker');
         shouldAutoSave = true;
+        break;
+      case 'relaySwitch':
+        sfx.play('relaySwitch');
+        break;
+      case 'relayPulse':
+        sfx.play('relayPulse');
         break;
       case 'bossPhase2':
         sfx.play('radioChime');
@@ -384,7 +391,7 @@ async function bootstrap(): Promise<void> {
       if (started && !coopClient.status.connected) saveWorldToLocalStorage(state);
     },
     onRotateHero: () => {
-      state.player.facingAngle += Math.PI * 0.25;
+      renderer.cameraCtrl.inspectionYawOffset += Math.PI * 0.25;
     },
     onDevelop: (choice) => {
       sfx.unlock();
@@ -751,6 +758,23 @@ async function bootstrap(): Promise<void> {
     }
     renderer.sync(state, events, dt);
     renderRace(raceHud, state);
+
+    // ปรับดนตรีพื้นหลัง + บรรยากาศหลังฝนตามโซนและสถานการณ์อัตโนมัติ (เคารพปุ่มปิดเสียง)
+    let nextBgm: BgmMode = 'safe';
+    if (state.relay) {
+      nextBgm = 'relay';
+    } else if (started) {
+      const nearBoss = state.enemies.some(
+        (e) =>
+          e.aiPhase !== 'dead' &&
+          (e.archetype === 'boss_stationmaster' || e.archetype === 'pier_crane_boss') &&
+          Math.hypot(e.x - state.player.x, e.z - state.player.z) <= 22
+      );
+      if (nearBoss) nextBgm = 'boss';
+      else if (getZoneAt(state.player.x) !== 'courtyard') nextBgm = 'combat';
+    }
+    sfx.setBgmMode(nextBgm);
+
     if (started && !state.relay) {
       hud.sync(state, panels.activePanel, coopClient.status, dt);
     }

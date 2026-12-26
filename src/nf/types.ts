@@ -473,6 +473,8 @@ export type WorldEvent =
   | { type: 'lootPickup'; playerId: string; itemId: string; nameTh: string; qty: number; x: number; z: number }
   | { type: 'levelUp'; playerId: string; level: number }
   | { type: 'breakerFlipped'; x: number; z: number }
+  | { type: 'relaySwitch'; x: number; z: number; detour: boolean }
+  | { type: 'relayPulse'; actorId: string; x: number; z: number; radius: number }
   | { type: 'bossPhase2'; x: number; z: number }
   | { type: 'bossRailBlast'; x: number; z: number; angle: number; length: number; width: number; isEcho: boolean }
   | { type: 'speakerBroken'; speakerId: string; x: number; z: number }

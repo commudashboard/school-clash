@@ -92,10 +92,10 @@ export function stepRelay(arena: WorldState, commands: WorldCommand[]): RelayRes
         m.detour === (r.team === m.attacking)) {
       m.detour = !m.detour;
       m.switchLock = 2;
-      arena.events.push({ type: 'breakerFlipped', ...switchPoint });
+      arena.events.push({ type: 'relaySwitch', ...switchPoint, detour: m.detour });
     } else if (cmd.type === 'basicAttack' && !r.pulse && !p.dashTimer) {
       r.pulse = 4;
-      arena.events.push({ type: 'tauntPulse', actorId: p.id, x: p.x, z: p.z, radius: 3.5 });
+      arena.events.push({ type: 'relayPulse', actorId: p.id, x: p.x, z: p.z, radius: 3.5 });
       for (const rival of m.riders) {
         if (rival.team === r.team) continue;
         const target = arena.players.find(pl => pl.id === rival.id)!;

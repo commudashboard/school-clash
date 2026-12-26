@@ -99,8 +99,16 @@ describe('ส่งสัญญาณกลับบ้าน', () => {
     arena.players[1].z = arena.player.z;
     arena.players[1].dashTimer = 0.2;
     arena.players[1].dashIframeTimer = 0;
+    arena.events.length = 0;
     stepRelay(arena, [{ type: 'basicAttack', actorId: arena.player.id }]);
     expect(arena.players[1].staggerTimer).toBeGreaterThan(0);
     expect(arena.players[1].dashTimer).toBe(0);
+    expect(arena.events.some((ev) => ev.type === 'relayPulse' && ev.actorId === arena.player.id)).toBe(true);
+
+    Object.assign(arena.players[1], switchPoint);
+    arena.players[1].staggerTimer = 0;
+    arena.events.length = 0;
+    stepRelay(arena, [{ type: 'interact', actorId: 'p2' }]);
+    expect(arena.events.some((ev) => ev.type === 'relaySwitch' && ev.detour === true)).toBe(true);
   });
 });

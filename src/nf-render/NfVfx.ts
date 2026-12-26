@@ -234,6 +234,17 @@ export class NfVfxLayer {
         this.spawnLabel(ev.x, 2.3, ev.z, 'เปิดทางลัดแล้ว!', '#4ade80', true);
         break;
       }
+      case 'relaySwitch': {
+        this.spawnSparks(ev.x, 1.3, ev.z, 18, ev.detour ? 0xf97316 : 0x38bdf8, 5.2);
+        this.spawnLabel(ev.x, 2.35, ev.z, ev.detour ? 'สับรางทางอ้อม!' : 'สับรางทางตรง!', ev.detour ? '#fb923c' : '#38bdf8', true);
+        break;
+      }
+      case 'relayPulse': {
+        this.spawnRingWave(ev.x, ev.z, ev.radius, 0x38bdf8, 0.34, 0.88);
+        this.spawnSparks(ev.x, 1.0, ev.z, 14, 0x38bdf8, 5.5);
+        this.spawnLabel(ev.x, 2.35, ev.z, 'คลื่นผลัก!', '#38bdf8', true);
+        break;
+      }
       default:
         break;
     }
