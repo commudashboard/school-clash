@@ -1,4 +1,4 @@
-// AI ศัตรู Phase 1 + Phase 2 (เงากะลาสีท่าเรือ / มินิบอสคนคุมเครน) รองรับปาร์ตี้ 1–4 คน, Taunt, Slow, Weaken และระดับน้ำท่าเรือ
+// AI ศัตรู Phase 1 + Phase 2 (เงากะลาสีท่าเรือ / มินิบอสคนคุมเครน) รองรับปาร์ตี้ 1–8 คน, Taunt, Slow, Weaken และระดับน้ำท่าเรือ
 
 import { applyDamageToPlayer, isCircleInFan, isCircleInRect, normalizeAngle } from './combat';
 import { ENEMY_TEMPLATES } from './data/enemies';
@@ -21,7 +21,7 @@ function moveEnemySafe(enemy: EnemyState, dx: number, dz: number, breakerFlipped
   enemy.z = next.z;
 }
 
-// เลือกเป้าหมายในปาร์ตี้ 1–4 คน: เคารพ Taunt จากโล่ล้อเหล็กก่อน หากไม่มีเลือกคนที่อยู่นอก Safe Zone ที่ใกล้สุด
+// เลือกเป้าหมายในปาร์ตี้ 1–8 คน: เคารพ Taunt จากโล่ล้อเหล็กก่อน หากไม่มีเลือกคนที่อยู่นอก Safe Zone ที่ใกล้สุด
 function selectEnemyTarget(state: WorldState, e: EnemyState): PlayerState | null {
   if (e.tauntTargetId && e.tauntTimer > 0) {
     const taunter = state.players.find((pl) => pl.id === e.tauntTargetId && pl.hp > 0 && !isInSafeZone(pl.x, pl.z));
@@ -298,6 +298,15 @@ function stepSingleEnemy(state: WorldState, e: EnemyState, dt: number): void {
             elapsed: 0,
             duration: 0.45,
             damage: 0
+          });
+        } else if (e.archetype === 'signal_guard') {
+          e.aiPhase = 'windup';
+          e.aiTimer = 0.85;
+          e.currentTelegraphId = 'tg_' + state.nextEntityId++;
+          state.telegraphs.push({
+            id: e.currentTelegraphId, sourceEnemyId:e.id, shape:'circle',
+            x:e.x, z:e.z, angle:0, length:0, width:0, radius:3.3,
+            elapsed:0, duration:e.aiTimer, damage:tpl.damage
           });
         } else if (e.archetype === 'welder' || e.archetype === 'pier_smuggler') {
           e.aiPhase = 'windup';

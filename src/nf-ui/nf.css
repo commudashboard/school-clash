@@ -66,6 +66,26 @@ html, body {
   pointer-events: none;
 }
 
+.pl-nav {display:flex; gap:4px; background:#060c17; padding:4px; border-radius:10px}
+.pl-nav button {flex:1; border:0; background:none; color:#b4c8dd; font:600 14px var(--font-th); padding:8px 0; cursor:pointer; border-radius:7px}
+.pl-nav button.active {background:#ffd068; color:#191609}
+.pl-page {font-size:14px; line-height:1.55; color:#d7e4f1; overflow-wrap:anywhere}
+.pl-page h3 {font-size:16px; margin:14px 0 6px; color:#5bdbff}
+.pl-page h3:first-child {margin-top:0}
+.pl-page form,.pl-row {display:flex; align-items:center; gap:8px; justify-content:space-between; margin:8px 0}
+.pl-row {background:#142236; border-radius:7px; padding:8px 12px}
+.pl-page input,.pl-page select {font:inherit; background:#101c29; color:white; border:1px solid #344b60; border-radius:6px; padding:7px; flex:1; min-width:0}
+.pl-page input[type=number] {flex:0 0 66px}
+.pl-scroll {max-height:180px; overflow:auto}
+.pl-page small {display:block; margin-top:6px; color:#adc1d6}
+.race-hud {position:absolute; inset:0; z-index:14; pointer-events:none; text-align:center}
+.race-box,.race-foot {position:absolute; left:50%; transform:translateX(-50%); background:#071422ee; border:1px solid #487092; box-shadow:0 6px 26px #0007; border-radius:12px; padding:10px 18px; font-size:14px; max-width:94vw; width:max-content}
+.race-box {top:16px; min-width:min(370px,94vw)}
+.race-box strong {color:#ffc955; margin-left:20px; font:800 18px var(--font-th)}
+.race-foot {bottom:24px; color:#ccf5ff}
+.race-meter {background:#334458; border-radius:8px; height:7px; margin:6px 0}
+.race-meter i {display:block; height:100%; background:#50edca; border-radius:inherit}
+
 /* ===== TOP LEFT: HERO STATUS ===== */
 .nf-top-left {
   position: absolute;
@@ -320,6 +340,8 @@ html, body {
 
 /* ===== PARTY HUD & CHAT (PHASE 2 CO-OP) ===== */
 .nf-party-box {
+  max-height: 32vh;
+  overflow-y: auto;
   position: absolute;
   top: 220px;
   left: 16px;
@@ -578,6 +600,24 @@ html, body {
 .nf-input:focus {
   border-color: var(--nf-amber);
 }
+
+.nf-account-form,.nf-profile {
+  display:flex;
+  gap:12px;
+  padding:16px;
+  background:linear-gradient(120deg,#102739,#101a2d);
+  border:1px solid #30536a;
+  border-radius:12px;
+  font-size:14px;
+}
+.nf-profile {align-items:center;justify-content:space-between}
+.nf-profile small,.nf-profile strong {display:block;overflow-wrap:anywhere}
+.nf-profile small {color:#80e2fa}
+.nf-account-form {flex-direction:column}
+.nf-account-form p {font-size:13px;color:#acc6d8;margin:0}
+.nf-account-form label {display:grid; gap:4px}
+.nf-account-form .nf-input {font-size:14px}
+.nf-account-form button {margin-top:4px}
 
 .nf-chip-row {
   display: flex;

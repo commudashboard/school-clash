@@ -1,6 +1,6 @@
-// ฉากโลก 3D ต่อเนื่อง 4 โซน เมืองท่าศิลาเวหา (100m × 30m):
+// ฉากโลก 3D ต่อเนื่อง 5 โซน เมืองท่าศิลาเวหา (124m × 30m):
 // 1. ลานวิทยุของวิทยาลัย · 2. ตลาดใต้ราง · 3. สนามฟุตซอลริมคลอง · 4. ท่าเรือศิลาเวหา (น้ำขึ้น–น้ำลงเปลี่ยนทางเดินจริง + NPC ฝน)
-// พร้อมเรนเดอร์ผู้เล่น Co-op 1–4 คนแบบ Modular 3D เต็มรูปแบบ!
+// พร้อมเรนเดอร์ผู้เล่น Co-op 1–8 คนแบบ Modular 3D เต็มรูปแบบ!
 
 import * as THREE from 'three';
 import { WORLD_NPCS, WORLD_OBSTACLES } from '../nf/data/mapData';
@@ -8,9 +8,10 @@ import type { WorldEvent, WorldState } from '../nf/types';
 import { EnemyActor3D, ModularHeroRig, NpcActor3D, loadNfModelBundle, worldAngleToYaw, type NfModelBundle } from './NfActorRig';
 import { NfCameraController } from './NfCamera';
 import { NfVfxLayer } from './NfVfx';
+import { RelayTrack } from './RelayTrack';
 
 function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const w = 2048;
+  const w = 2560;
   const h = 640;
   const alb = document.createElement('canvas');
   alb.width = w;
@@ -22,8 +23,7 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
   rough.height = h;
   const rctx = rough.getContext('2d')!;
 
-  // แมปพิกัด X (-22..78 = 100m) -> 0..w, Z (-15..15 = 30m) -> 0..h
-  const toPxX = (x: number) => ((x + 22) / 100) * w;
+  const toPxX = (x: number) => ((x + 22) / 124) * w;
   const toPxZ = (z: number) => ((z + 15) / 30) * h;
 
   ctx.fillStyle = '#252c38';
@@ -139,6 +139,26 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
   ctx.lineWidth = 5;
   ctx.strokeRect(toPxX(71.2), toPxZ(-12.5), toPxX(77.0) - toPxX(71.2), toPxZ(12.5) - toPxZ(-12.5));
 
+  // Tile joints, tactile edging and track sleepers on the abandoned platform.
+  for (let x=78;x<102;x++) {
+    for (let z=-15;z<15;z++) {
+      ctx.fillStyle = (x+z)%2===0 ? '#343045' : '#38354a';
+      ctx.fillRect(toPxX(x),toPxZ(z),w/124-1,h/30-1);
+    }
+    ctx.fillStyle='#191922';
+    ctx.fillRect(toPxX(x),toPxZ(-15),w/124,h/9);
+    ctx.fillStyle='#555062';
+    ctx.fillRect(toPxX(x),toPxZ(-14.7),5,h/10);
+    ctx.fillStyle='#fcc665';
+    ctx.fillRect(toPxX(x),toPxZ(-10.8),w/124-2,6);
+  }
+  for (const z of [-14,-12.5,11,12.5]) {
+    ctx.fillStyle='#9393ac';
+    ctx.fillRect(toPxX(78),toPxZ(z),w-toPxX(78),3);
+  }
+  ctx.fillStyle='#dec9ff';
+  ctx.font='bold 36px sans-serif';
+  ctx.fillText('05   ›   ›   ›',toPxX(79),toPxZ(3));
   // แอ่งน้ำขังสะท้อนแสง
   const puddles: Array<[number, number, number, number]> = [
     [-11.5, 6.8, 3.2, 1.8],
@@ -148,12 +168,12 @@ function createWetNightWorldTextures(): { map: THREE.CanvasTexture; roughnessMap
     [22.5, 6.0, 3.2, 1.6],
     [37.0, -3.0, 3.5, 2.0],
     [56.5, 2.5, 3.2, 1.8],
-    [74.0, -3.5, 2.8, 1.7]
+    [74.0, -3.5, 2.8, 1.7], [91, 1, 4, 1.8], [85, -8, 2, 1]
   ];
   for (const [px, pz, rx, rz] of puddles) {
     const cx = toPxX(px);
     const cz = toPxZ(pz);
-    const radX = (rx / 100) * w;
+    const radX = (rx / 124) * w;
     const radZ = (rz / 30) * h;
 
     ctx.fillStyle = 'rgba(14, 24, 42, 0.52)';
@@ -197,6 +217,9 @@ export class NfSceneRenderer {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly canvas: HTMLCanvasElement;
   public readonly scene = new THREE.Scene();
+  private readonly track = new RelayTrack();
+  private readonly goals = new THREE.Group();
+  private readonly plazaLight = new THREE.PointLight(0xff2244, 0, 16);
   public readonly cameraCtrl: NfCameraController;
   public readonly vfx = new NfVfxLayer();
 
@@ -208,6 +231,7 @@ export class NfSceneRenderer {
   private occluders: THREE.Mesh[] = [];
 
   private fanBlades: THREE.Group | null = null;
+  private moonDir: THREE.DirectionalLight | null = null;
   private towerBeacon: THREE.PointLight | null = null;
   private towerBeaconMesh: THREE.Mesh | null = null;
   private shortcutGateMesh: THREE.Mesh | null = null;
@@ -218,6 +242,8 @@ export class NfSceneRenderer {
   private targetBeaconRing: THREE.Mesh;
 
   constructor(host: HTMLElement) {
+    this.plazaLight.position.set(-10, 4, 6);
+    this.scene.add(this.track.root, this.plazaLight, this.goals);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     const w = host.clientWidth || 1280;
     const h = host.clientHeight || 720;
@@ -273,16 +299,18 @@ export class NfSceneRenderer {
     moonDir.shadow.mapSize.set(2048, 2048);
     moonDir.shadow.camera.near = 2;
     moonDir.shadow.camera.far = 120;
-    moonDir.shadow.camera.left = -58;
-    moonDir.shadow.camera.right = 58;
+    moonDir.shadow.camera.left = -45;
+    moonDir.shadow.camera.right = 45;
     moonDir.shadow.camera.top = 28;
     moonDir.shadow.camera.bottom = -28;
     moonDir.shadow.bias = -0.0005;
     this.scene.add(moonDir);
+    this.scene.add(moonDir.target);
+    this.moonDir = moonDir;
 
-    // พื้นโลกต่อเนื่อง 4 โซน (100m × 30m: X -22..78)
+    // พื้นโลกต่อเนื่อง 5 โซน (124m × 30m: X -22..102)
     const { map, roughnessMap } = createWetNightWorldTextures();
-    const groundGeo = new THREE.PlaneGeometry(100, 30);
+    const groundGeo = new THREE.PlaneGeometry(124, 30);
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = new THREE.MeshStandardMaterial({
       map,
@@ -291,7 +319,7 @@ export class NfSceneRenderer {
       metalness: 0.14
     });
     const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.position.set(28, 0, 0);
+    ground.position.set(40, 0, 0);
     ground.receiveShadow = true;
     this.scene.add(ground);
 
@@ -309,6 +337,40 @@ export class NfSceneRenderer {
       const d = ob.maxZ - ob.minZ;
       const cx = (ob.minX + ob.maxX) * 0.5;
       const cz = (ob.minZ + ob.maxZ) * 0.5;
+
+      if (ob.id === 'platform_train') {
+        const car = new THREE.Mesh(new THREE.BoxGeometry(w,3.1,d),steelMat.clone());
+        car.position.set(cx,1.76,cz);
+        car.castShadow = true;
+        this.occluders.push(car);
+        this.scene.add(car);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(w,.15,d+.05),new THREE.MeshBasicMaterial({color:0x9f77e6}));
+        stripe.position.set(cx,1.2,cz);
+        this.scene.add(stripe);
+        this.occluders.push(stripe);
+        for (let i=0;i<12;i++) {
+          const door = i%4===1;
+          const window = new THREE.Mesh(new THREE.BoxGeometry(1.18,door ? 2.55 : .94,d+.09),
+            door || i%3===0 ? fenceMat.clone() : new THREE.MeshBasicMaterial({color:0xffd998}));
+          window.position.set(ob.minX+1+i*1.68,door ? 1.54 : 2.04,cz);
+          this.scene.add(window);
+          this.occluders.push(window);
+        }
+        continue;
+      }
+      if (ob.id.startsWith('platform_bench')) {
+        for (const [height,y,z,depth] of [[.15,.53,0,d],[.63,.9,-.42,.12]]) {
+          const part = new THREE.Mesh(new THREE.BoxGeometry(w,height,depth),tarpBlueMat);
+          part.position.set(cx,y,cz+z);
+          this.scene.add(part);
+        }
+        for (const sign of [-1,1]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(.18,.5,.74),steelMat);
+          leg.position.set(cx+sign*w*.4,.25,cz);
+          this.scene.add(leg);
+        }
+        continue;
+      }
 
       if (ob.isShortcutGate) {
         const gate = new THREE.Mesh(
@@ -542,7 +604,7 @@ export class NfSceneRenderer {
     brkLamp.position.set(20.0, 1.55, -12.1);
     this.scene.add(brkLamp);
 
-    // แสงไฟทั้ง 4 โซน
+    // แสงไฟทั้ง 5 โซน
     const lampDefs: Array<[number, number, number, number, number]> = [
       [-12.2, 4.2, 9.6, 0xfbbf24, 3.8],
       [-13.5, 3.8, -1.0, 0xf97316, 4.4],
@@ -554,7 +616,9 @@ export class NfSceneRenderer {
       [35.5, 7.5, -10.5, 0xe0f2fe, 6.4],
       [46.5, 7.5, 10.5, 0xe0f2fe, 6.4],
       [58.0, 5.2, -5.5, 0x4ade80, 4.2], // ไฟเขียวท่าเรือจุดพี่ฝน
-      [74.5, 7.2, 0.0, 0xf59e0b, 5.4]   // ไฟเครนปลายท่าเรือ
+      [74.5, 7.2, 0.0, 0xf59e0b, 5.4],
+      [86,4.8,-5.5,0xba94ff,6.4],
+      [94,4.8,5.5,0xffbc6b,6.4]
     ];
     for (const [lx, ly, lz, color, intensity] of lampDefs) {
       const pt = new THREE.PointLight(color, intensity, 20, 1.35);
@@ -572,11 +636,11 @@ export class NfSceneRenderer {
     for (const gx of [32.3, 49.7]) {
       const bar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 3.8), goalMat);
       bar.position.set(gx, 2.1, 0);
-      this.scene.add(bar);
+      this.goals.add(bar);
       for (const gz of [-1.9, 1.9]) {
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2.1, 0.15), goalMat);
         post.position.set(gx, 1.05, gz);
-        this.scene.add(post);
+        this.goals.add(post);
       }
     }
   }
@@ -673,11 +737,11 @@ export class NfSceneRenderer {
     const pt = this.cameraCtrl.clientToWorldPoint(this.canvas, clientX, clientY, true);
     if (!pt) return null;
     let bestId: string | null = null;
-    let bestD = 1.65;
+    let bestD = Infinity;
     for (const e of state.enemies) {
       if (e.aiPhase === 'dead') continue;
       const d = Math.hypot(e.x - pt.x, e.z - pt.z);
-      if (d < bestD + e.radius * 0.5) {
+      if (d < bestD && d < 1.65 + e.radius * 0.5) {
         bestD = d;
         bestId = e.id;
       }
@@ -686,6 +750,16 @@ export class NfSceneRenderer {
   }
 
   public sync(state: WorldState, events: readonly WorldEvent[], dt: number): void {
+    if (this.moonDir) {
+      this.moonDir.position.set(state.player.x + 14, 30, 18);
+      this.moonDir.target.position.set(state.player.x, 0, 0);
+      this.moonDir.target.updateMatrixWorld();
+    }
+    this.track.sync(state);
+    this.goals.visible = !state.relay;
+    this.plazaLight.intensity = state.plaza ? 36 : 0;
+    this.plazaLight.color.set(state.plaza?.light ?? '#ff2244');
+    for (const actor of this.enemyActors.values()) actor.root.visible = false;
     for (const lamp of this.alleyLamps) {
       if (!state.flags.introDone && state.flags.introElapsed < 2.6) {
         const waveX = 48 - state.flags.introElapsed * 28;
@@ -698,6 +772,8 @@ export class NfSceneRenderer {
 
     if (this.fanBlades) this.fanBlades.rotation.y += dt * 4.5;
     if (this.towerBeacon && this.towerBeaconMesh) {
+      this.towerBeacon.color.copy(this.plazaLight.color);
+      (this.towerBeaconMesh.material as THREE.MeshBasicMaterial).color.copy(this.plazaLight.color);
       const blink = Math.sin(state.time * 4.2) > 0.1 ? 1 : 0.15;
       this.towerBeacon.intensity = 4.5 * blink;
       this.towerBeaconMesh.scale.setScalar(0.85 + blink * 0.35);
@@ -721,7 +797,7 @@ export class NfSceneRenderer {
       bm.emissive.setHex(buoyHex);
     }
 
-    // อัปเดตผู้เล่นทั้งหมด 1–4 คน (ตัวเรา + เพื่อน Co-op ทุกคน!)
+    // อัปเดตผู้เล่นทั้งหมด 1–8 คน (ตัวเรา + เพื่อน Co-op ทุกคน!)
     const activePlayerIds = new Set<string>();
     for (const pl of state.players) {
       activePlayerIds.add(pl.id);
@@ -778,7 +854,8 @@ export class NfSceneRenderer {
       completed: [58.6, -7.2] // นำทางไปพบ "ฝน" ที่ท่าเรือศิลาเวหา!
     };
     const bp = beaconPos[state.questStage];
-    if (bp) {
+    this.targetBeaconRing.visible = false;
+    if (bp && !state.relay) {
       this.targetBeaconRing.visible = true;
       this.targetBeaconRing.position.set(bp[0], 0.09, bp[1]);
       this.targetBeaconRing.scale.setScalar(1 + Math.sin(state.time * 4) * 0.14);

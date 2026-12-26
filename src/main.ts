@@ -14,6 +14,7 @@ import { applyCommand, createWorldState, stepWorldFrame } from './nf/world';
 import { NfSceneRenderer } from './nf-render/NfScene';
 import { NfHud } from './nf-ui/NfHud';
 import { NfPanels } from './nf-ui/NfPanels';
+import { renderRace } from './nf-ui/Plaza';
 
 declare global {
   interface Window {
@@ -159,8 +160,8 @@ async function bootstrap(): Promise<void> {
 
   panelRoot.innerHTML = `
     <div class="nf-dialogue-box" style="bottom:auto;top:50%;transform:translate(-50%,-50%);text-align:center;">
-      <div class="nf-dlg-speaker">📻 คืนคลื่นซ้อน · 22.17 น. (Phase 2)</div>
-      <div class="nf-dlg-role">กำลังโหลดโลก 3D 4 โซน อาวุธ 4 สาย และระบบเปลี่ยนชุดตัวละคร...</div>
+      <div class="nf-dlg-speaker">📻 คืนคลื่นซ้อน · 22.17 น.</div>
+      <div class="nf-dlg-role">กำลังโหลดโลก 3D 5 โซน อาวุธ 4 สาย และระบบเปลี่ยนชุดตัวละคร...</div>
     </div>
   `;
 
@@ -192,25 +193,56 @@ async function bootstrap(): Promise<void> {
   const computePanelSig = (): string => {
     const p = state.player;
     if (panels.activePanel === 'inventory') {
-      return `inv:${p.equipment.weapon}:${p.equipment.top}:${p.equipment.bottom}:${p.equipment.shoes}:${p.equipment.back ?? ''}:${p.inventory.map((i) => `${i.itemId}=${i.qty}`).join(',')}`;
+      return JSON.stringify([p.equipment,p.inventory,p.training]);
     }
     if (panels.activePanel === 'skills') {
-      return `sk:${p.weaponKind}:${p.level}:${p.statPoints}:${p.stats.power}:${p.stats.agility}:${p.stats.endurance}:${p.sweepMod}`;
+      return JSON.stringify([p.weaponKind,p.level,p.statPoints,p.stats,p.sweepMod,p.training]);
     }
     if (panels.activePanel === 'coop') {
-      return `coop:${p.shareTraceWithParty}:${state.allyVfxReduced}:${state.players.map((pl) => `${pl.id}:${pl.name}:${pl.level}:${pl.weaponKind}:${pl.contribution.damage}:${pl.contribution.healing}:${pl.contribution.blocked}`).join('|')}`;
+      return JSON.stringify([p.shareTraceWithParty, state.allyVfxReduced, p.equipment, p.inventory,
+        state.players.map(pl => [pl.id, pl.name, pl.level, pl.weaponKind, pl.contribution])]);
     }
     if (panels.activePanel === 'map') {
-      return `map:${state.tideHigh}:${state.flags.breakerFlipped}:${state.players.map((pl) => `${Math.round(pl.x)},${Math.round(pl.z)}`).join('|')}`;
+      return JSON.stringify([state.tideHigh,state.flags.breakerFlipped,state.flags.bossDefeated,state.flags.pierBossDefeated,
+        state.players.map(pl=>[Math.round(pl.x),Math.round(pl.z)]),
+        state.enemies.filter(e=>e.zone==='platform' && e.aiPhase!=='dead').map(e=>[e.id,Math.round(e.x),Math.round(e.z)])]);
     }
     return '';
   };
 
-  let wasConnected = false;
+  let solo: WorldState | undefined;
+  let lastPlazaSig = '';
+  let plazaDirty = false;
+  const raceHud = document.createElement('div');
+  raceHud.className = 'race-hud';
+  raceHud.hidden = true;
+  canvasRoot.after(raceHud);
+
+  const rerenderPanelPreservingScroll = (): void => {
+    const scrolls = Array.from(panelRoot.querySelectorAll<HTMLElement>('.pl-scroll')).map((el) => el.scrollTop);
+    panels.render(state, false);
+    if (scrolls.length > 0) {
+      panelRoot.querySelectorAll<HTMLElement>('.pl-scroll').forEach((el, idx) => {
+        if (scrolls[idx] !== undefined) el.scrollTop = scrolls[idx];
+      });
+    }
+  };
+
+  panelRoot.addEventListener('focusout', () => {
+    if (!plazaDirty) return;
+    queueMicrotask(() => {
+      if (plazaDirty && panels.activePanel === 'coop' && !document.activeElement?.matches('input,textarea,select')) {
+        plazaDirty = false;
+        rerenderPanelPreservingScroll();
+      }
+    });
+  });
 
   // เชื่อม Authoritative Co-op Client (ws://127.0.0.1:8787)
   const coopClient = new NfCoopClient(
     (snap, events, myPlayerId) => {
+      const racing = !!state.relay;
+      state.relay = snap.relay;
       if (typeof snap.time === 'number') state.time = snap.time;
       if (Array.isArray(snap.players) && snap.players.length > 0) {
         state.players = snap.players;
@@ -232,35 +264,73 @@ async function bootstrap(): Promise<void> {
       if (snap.questStage) state.questStage = snap.questStage;
       if (snap.flags) state.flags = snap.flags;
 
+      if (racing !== !!state.relay) {
+        pendingNetEvents.length = 0;
+        keys.clear();
+        renderer.cameraCtrl.inspectionMode = false;
+        panels.activeDialogue = null;
+        if (state.relay) {
+          panels.openPanel(null, state, false);
+        } else if (state.plaza?.result) {
+          panels.plaza.tab = 4;
+          panels.openPanel('coop', state, false);
+          lastPanelSyncSig = computePanelSig();
+        }
+        hud.setVisible(!state.relay);
+      }
+
       if (events.length > 0) pendingNetEvents.push(...events);
 
       // อัปเดตหน้าต่างที่เปิดอยู่ทันทีเมื่อ Snapshot จากเซิร์ฟเวอร์เปลี่ยนข้อมูล (โดยไม่รบกวนช่องพิมพ์ input!)
       if (panels.activePanel && panels.activePanel !== 'create') {
-        const focusedInput = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
+        const focusedInput = document.activeElement?.matches('input,textarea,select');
         if (!focusedInput) {
           const nextSig = computePanelSig();
           if (nextSig !== lastPanelSyncSig) {
             lastPanelSyncSig = nextSig;
-            panels.render(state, false);
+            rerenderPanelPreservingScroll();
           }
         }
       }
     },
     (status) => {
-      if (wasConnected && !status.connected) {
-        // คืนสถานะเล่นเดี่ยวสะอาดหากหลุดจากห้องโดยไม่ตั้งใจ (ไม่ทิ้งเงาเพื่อนค้าง)
-        state.players = [state.player];
-        state.soundTraces = state.soundTraces.filter((t) => t.ownerId === state.player.id);
-        state.soundTrace = state.soundTraces[0] ?? null;
-        state.tripwires = state.tripwires.filter((w) => w.ownerId === state.player.id);
-        state.telegraphs = [];
+      if (status.connected && !solo) {
+        solo = structuredClone(state);
+        queuedCommands.length = 0;
+      } else if (solo && !status.connected) {
+        Object.assign(state, {relay: null, plaza: undefined}, solo);
+        solo = undefined;
+        lastPlazaSig = '';
+        plazaDirty = false;
+        keys.clear();
+        pendingNetEvents.length = 0;
+        panels.activeDialogue = null;
+        panels.openPanel(null, state, false);
+        renderer.cameraCtrl.inspectionMode = false;
+        hud.setVisible(true);
       }
-      wasConnected = status.connected;
       panels.setNetStatus(status, state);
       if (status.connected) {
         hud.pushToast(`🟢 เข้าห้อง Co-op ${status.roomCode} สำเร็จ!`);
+      } else if (status.error) {
+        hud.pushToast(`⚠️ ${status.error}`);
       }
-    }
+    },
+    board => {
+      state.plaza = board;
+      const sig = JSON.stringify(board);
+      if (sig === lastPlazaSig) return;
+      lastPlazaSig = sig;
+      if (panels.activePanel === 'coop') {
+        if (!document.activeElement?.matches('input,textarea,select')) {
+          plazaDirty = false;
+          rerenderPanelPreservingScroll();
+        } else {
+          plazaDirty = true;
+        }
+      }
+    },
+    message => hud.pushToast(message)
   );
 
   // ส่งคำสั่งไปยัง Server เมื่อต่อ Co-op หรือรันในเครื่องเมื่อเล่นเดี่ยว
@@ -275,6 +345,9 @@ async function bootstrap(): Promise<void> {
   };
 
   const panels = new NfPanels(panelRoot, {
+    onAuthenticate: (mode, username, password) => coopClient.authenticate(mode, username, password),
+    onSignOut: () => coopClient.disconnect(),
+    onCommunity: cmd => coopClient.community(cmd),
     onStartNewGame: () => {
       sfx.unlock();
       sfx.play('radioChime');
@@ -313,6 +386,13 @@ async function bootstrap(): Promise<void> {
     onRotateHero: () => {
       state.player.facingAngle += Math.PI * 0.25;
     },
+    onDevelop: (choice) => {
+      sfx.unlock();
+      sfx.play('click');
+      dispatchAction({type:'develop',choice}, true);
+      if (!coopClient.status.connected) panels.render(state,false);
+      if (!coopClient.status.connected) saveWorldToLocalStorage(state);
+    },
     onAllocateStat: (stat) => {
       sfx.unlock();
       sfx.play('click');
@@ -344,8 +424,6 @@ async function bootstrap(): Promise<void> {
     },
     onLeaveCoopRoom: () => {
       coopClient.disconnect();
-      state.players = [state.player];
-      panels.setNetStatus(coopClient.status, state);
       hud.pushToast('กลับสู่โหมดเล่นเดี่ยวแล้ว');
     },
     onToggleShareTrace: () => {
@@ -355,7 +433,7 @@ async function bootstrap(): Promise<void> {
     onToggleAllyVfx: () => {
       sfx.play('click');
       applyCommand(state, { type: 'toggleAllyVfx' });
-      saveWorldToLocalStorage(state);
+      if (!solo) saveWorldToLocalStorage(state);
     },
     onDialogueAction: (kind) => {
       sfx.unlock();
@@ -422,13 +500,17 @@ async function bootstrap(): Promise<void> {
       },
       onToggleShake: () => {
         state.screenShakeEnabled = !state.screenShakeEnabled;
-        saveWorldToLocalStorage(state);
+        if (!solo) saveWorldToLocalStorage(state);
       },
       onToggleMute: () => {
         sfx.unlock();
         return sfx.toggleMute();
       },
       onManualSave: () => {
+        if (solo) {
+          hud.pushToast('ระบบบันทึกโปรไฟล์ออนไลน์อัตโนมัติ');
+          return;
+        }
         sfx.unlock();
         sfx.play('click');
         saveWorldToLocalStorage(state);
@@ -476,7 +558,7 @@ async function bootstrap(): Promise<void> {
       renderer.cameraCtrl.rotateBy(dx);
       return;
     }
-    if (!started) return;
+    if (!started || e.target !== canvas) return;
     const pt = renderer.cameraCtrl.clientToWorldPoint(canvas, e.clientX, e.clientY, true);
     if (pt) {
       cursorAimAngle = Math.atan2(pt.z - state.player.z, pt.x - state.player.x);
@@ -500,13 +582,14 @@ async function bootstrap(): Promise<void> {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   window.addEventListener('keydown', (e) => {
-    if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) {
+    if (document.activeElement?.matches('input,textarea,select')) {
       return;
     }
     if (!started) return;
     sfx.unlock();
 
     const code = e.code;
+    if (state.relay && ['KeyI', 'KeyK', 'KeyP', 'KeyM', 'KeyQ', 'Tab'].includes(code)) return;
     keys.add(code);
 
     if (code === 'Escape') {
@@ -659,8 +742,16 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    if (!coopClient.status.connected && panels.activePanel==='map') {
+      const sig = computePanelSig();
+      if (sig!==lastPanelSyncSig) {
+        lastPanelSyncSig=sig;
+        panels.render(state,false);
+      }
+    }
     renderer.sync(state, events, dt);
-    if (started) {
+    renderRace(raceHud, state);
+    if (started && !state.relay) {
       hud.sync(state, panels.activePanel, coopClient.status, dt);
     }
 

@@ -1,8 +1,11 @@
-// แกนจำลองโลก Fixed-Timestep 60Hz ของ "คืนคลื่นซ้อน" (Phase 1 + Phase 2 Co-op 2–4 คน & ท่าเรือระดับน้ำขึ้น-ลง)
+// แกนจำลองโลก Fixed-Timestep 60Hz ของ "คืนคลื่นซ้อน" (Phase 1 + Phase 2 Co-op 2–8 คน & ท่าเรือระดับน้ำขึ้น-ลง)
 
 import { stepAllEnemies } from './ai';
+import { PARTY_LIMIT } from './snapshots';
+import { loadTraining, expFor } from './training';
 import {
   getDerivedStats,
+  inBasicAttackRange,
   stepPlayerCombat,
   stepSoundTraces,
   stepTripwires,
@@ -18,12 +21,11 @@ import { FACTIONS } from './data/items';
 import { PLAYER_SPAWN, TIDE_CYCLE_SEC } from './data/mapData';
 import {
   PLAYER_BASE_MAX_HP,
-  PLAYER_BASE_MAX_STAMINA,
-  getWeaponKit
+  PLAYER_BASE_MAX_STAMINA
 } from './data/weapons';
-import { findPath, moveWithCollision, resolveCircleObstacles } from './nav';
+import { findPath, moveWithCollision, raycastObstaclesDistance, resolveCircleObstacles } from './nav';
 import {
-  EXP_TABLE,
+  develop,
   allocateStatPoint,
   chooseSweepMod,
   equipInventoryItem,
@@ -73,7 +75,8 @@ export function createPlayerState(id: string, name: string, appearancePatch?: Pa
     staminaDelay: 0,
     level: 1,
     exp: 0,
-    expToNext: EXP_TABLE[1],
+    expToNext: expFor(1),
+    training: loadTraining(),
     statPoints: 0,
     stats: { power: 0, agility: 0, endurance: 0 },
     sweepMod: 'none',
@@ -231,13 +234,15 @@ export function addPlayerToWorld(
   name: string,
   appearance?: Partial<AppearanceConfig>
 ): PlayerState | null {
-  if (state.players.length >= 4) return null;
+  if (state.players.length >= PARTY_LIMIT) return null;
   const existing = state.players.find((p) => p.id === id);
   if (existing) return existing;
   const created = createPlayerState(id, name, appearance, state.players.length);
+  const offset = state.players.length - 1;
+  const angle = Math.PI / 4 + offset * 2 * Math.PI / (PARTY_LIMIT - 1);
   const safe = resolveCircleObstacles(
-    state.player.x + 1.4,
-    state.player.z + 1.2,
+    state.player.x + 1.85 * Math.cos(angle),
+    state.player.z + 1.85 * Math.sin(angle),
     created.radius,
     state.flags.breakerFlipped,
     state.tideHigh
@@ -265,6 +270,7 @@ function resolveActor(state: WorldState, actorId?: string): PlayerState {
 }
 
 function cycleNearestTarget(state: WorldState, p: PlayerState): void {
+  if (p.autoAttackTarget) p.path = [];
   const candidates = state.enemies
     .filter((e) => e.aiPhase !== 'dead' && Math.hypot(e.x - p.x, e.z - p.z) <= 15.0)
     .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
@@ -289,14 +295,16 @@ export function applyCommand(state: WorldState, cmd: WorldCommand): void {
   const p = resolveActor(state, 'actorId' in cmd ? cmd.actorId : undefined);
   switch (cmd.type) {
     case 'clickGround': {
+      p.bufferedStrike = undefined;
       p.autoAttackTarget = false;
       p.path = findPath(p.x, p.z, cmd.x, cmd.z, p.radius, state.flags.breakerFlipped, state.tideHigh);
       break;
     }
     case 'selectTarget': {
+      p.bufferedStrike = undefined;
+      if (p.autoAttackTarget || cmd.autoAttack) p.path = [];
       p.targetEnemyId = cmd.enemyId;
       p.autoAttackTarget = Boolean(cmd.enemyId && cmd.autoAttack);
-      if (p.autoAttackTarget) p.path = [];
       break;
     }
     case 'cycleTarget': {
@@ -306,7 +314,9 @@ export function applyCommand(state: WorldState, cmd: WorldCommand): void {
     case 'basicAttack': {
       const target = p.targetEnemyId ? state.enemies.find((e) => e.id === p.targetEnemyId && e.aiPhase !== 'dead') : null;
       const aim = target ? Math.atan2(target.z - p.z, target.x - p.x) : cmd.aimAngle ?? p.facingAngle;
-      tryBasicAttack(state, aim, p);
+      if (!tryBasicAttack(state, aim, p) && p.attack?.phase === 'recovery') {
+        p.bufferedStrike = { until: state.time + 0.16, aimAngle: cmd.aimAngle };
+      }
       break;
     }
     case 'useSkill': {
@@ -339,6 +349,9 @@ export function applyCommand(state: WorldState, cmd: WorldCommand): void {
       interactNearest(state, p);
       break;
     }
+    case 'develop':
+      develop(state, cmd.choice, p);
+      break;
     case 'allocateStat': {
       allocateStatPoint(state, cmd.stat, p);
       break;
@@ -389,6 +402,34 @@ export function applyCommand(state: WorldState, cmd: WorldCommand): void {
   }
 }
 
+function approachOrAttack(state: WorldState, p: PlayerState): void {
+  const target = state.enemies.find(e => e.id === p.targetEnemyId && e.aiPhase !== 'dead');
+  if (!target) {
+    p.path = [];
+    p.targetEnemyId = null;
+    p.autoAttackTarget = false;
+    return;
+  }
+
+  const dx = target.x - p.x;
+  const dz = target.z - p.z;
+  const angle = Math.atan2(dz, dx);
+  const distance = Math.hypot(dx, dz);
+  const { breakerFlipped } = state.flags;
+  if (inBasicAttackRange(p, target) &&
+      raycastObstaclesDistance(p.x, p.z, angle, distance, breakerFlipped, state.tideHigh) >= distance) {
+    // beginAttack clears the route and velocity. Movement resumes only between swings.
+    tryBasicAttack(state, angle, p);
+    return;
+  }
+
+  // Reuse the ground-click route until the monster moves away from its last destination.
+  const end = p.path.at(-1);
+  if (!end || Math.hypot(target.x - end.x, target.z - end.z) > 0.6) {
+    p.path = findPath(p.x, p.z, target.x, target.z, p.radius, breakerFlipped, state.tideHigh);
+  }
+}
+
 function stepSinglePlayerMovement(
   state: WorldState,
   p: PlayerState,
@@ -401,9 +442,15 @@ function stepSinglePlayerMovement(
 
   stepPlayerCombat(state, p, dt);
 
-  if (pendingAttack && !p.attack && p.dashTimer <= 0 && p.localHitstopTimer <= 0) {
+  if (p.bufferedStrike && (p.bufferedStrike.until < state.time || (moveAxis && Math.hypot(moveAxis.x,moveAxis.z)>0.05))) p.bufferedStrike = undefined;
+  if (pendingAttack && p.attack?.phase === 'recovery') {
+    p.bufferedStrike = {...pendingAttack, until:state.time + 0.16};
+    consumedAttack = true;
+  }
+  const strike = pendingAttack ?? p.bufferedStrike;
+  if (strike && !p.attack && p.dashTimer <= 0 && p.localHitstopTimer <= 0) {
     const target = p.targetEnemyId ? state.enemies.find((e) => e.id === p.targetEnemyId && e.aiPhase !== 'dead') : null;
-    const aim = target ? Math.atan2(target.z - p.z, target.x - p.x) : pendingAttack.aimAngle ?? p.facingAngle;
+    const aim = target ? Math.atan2(target.z - p.z, target.x - p.x) : strike.aimAngle ?? p.facingAngle;
     if (tryBasicAttack(state, aim, p)) consumedAttack = true;
   }
 
@@ -417,36 +464,11 @@ function stepSinglePlayerMovement(
       moveDirZ = moveAxis.z / m;
       p.path = [];
       p.autoAttackTarget = false;
-    } else if (p.autoAttackTarget && p.targetEnemyId) {
-      const target = state.enemies.find((e) => e.id === p.targetEnemyId && e.aiPhase !== 'dead');
-      if (!target) {
-        p.autoAttackTarget = false;
-        p.targetEnemyId = null;
-      } else {
-        const dx = target.x - p.x;
-        const dz = target.z - p.z;
-        const dist = Math.hypot(dx, dz);
-        const kit = getWeaponKit(p.weaponKind, p.sweepMod);
-        const attackReach = kit.autoApproachRange + target.radius;
-        if (dist <= attackReach) {
-          tryBasicAttack(state, Math.atan2(dz, dx), p);
-        } else {
-          if (p.path.length === 0) {
-            p.path = findPath(p.x, p.z, target.x, target.z, p.radius, state.flags.breakerFlipped, state.tideHigh);
-          }
-          const wp = p.path[0] ?? { x: target.x, z: target.z };
-          const wdx = wp.x - p.x;
-          const wdz = wp.z - p.z;
-          const wd = Math.hypot(wdx, wdz);
-          if (wd < 0.35 && p.path.length > 0) {
-            p.path.shift();
-          } else if (wd > 0.01) {
-            moveDirX = wdx / wd;
-            moveDirZ = wdz / wd;
-          }
-        }
-      }
-    } else if (p.path.length > 0) {
+    } else if (p.autoAttackTarget) {
+      approachOrAttack(state, p);
+    }
+
+    if (p.path.length > 0) {
       const wp = p.path[0];
       const wdx = wp.x - p.x;
       const wdz = wp.z - p.z;
@@ -556,9 +578,10 @@ export function stepWorldFrame(
     const aid = ('actorId' in cmd && cmd.actorId) ? cmd.actorId : state.player.id;
     if (cmd.type === 'moveAxis') {
       moveByActor.set(aid, { x: cmd.x, z: cmd.z, aimAngle: cmd.aimAngle });
-    } else if (cmd.type === 'basicAttack') {
+    } else if (cmd.type === 'basicAttack' && state.accumulator + clampedDt + 1e-9 >= FIXED_DT) {
       attackByActor.set(aid, { aimAngle: cmd.aimAngle });
     } else {
+      // A tap between simulation ticks must still start a basic attack.
       applyCommand(state, cmd);
     }
   }

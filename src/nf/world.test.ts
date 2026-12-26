@@ -517,4 +517,31 @@ describe('คืนคลื่นซ้อน (Night Frequency) — Pure Determ
     expect(reflectHit).toBeDefined();
     expect(reflectHit && reflectHit.type === 'hit' ? reflectHit.isTraceReplay : true).toBe(false);
   });
+
+  it('Phase 3 Audit Regressions: A* ข้าม 5 โซนถึงชานชาลาร้างได้จริง และห้าม AFK ในเขตปลอดภัยฟาร์มเศษโลหะข้ามแมพ', () => {
+    // 1. เดินจากมุมตะวันตกเฉียงเหนือของลานวิทยุ (-19, -12) -> โซน 5 ชานชาลาร้าง (100, -10) ตอนเบรกเกอร์ล็อกและน้ำขึ้น
+    const longPath = findPath(-19, -12, 100, -10, 0.48, false, true);
+    expect(longPath.length).toBeGreaterThan(3);
+    expect(longPath[longPath.length - 1].x).toBeGreaterThan(95);
+
+    // 2. เพื่อนที่ยืน AFK ในเขตปลอดภัย (-10, 5) กดสกิลฮีลแล้วรอเพื่อนตีมอนในโซนไกล (> 24m) ต้องไม่ได้ EXP หรือเศษโลหะฟรี
+    const state = createWorldState({ name: 'สายลุย' });
+    const afk = addPlayerToWorld(state, 'player_2', 'ตัวสำรอง')!;
+    stepWorldFrame(state, [{ type: 'equipItem', actorId: 'player_2', itemId: 'weapon_tuning_fork' }], 1 / 60);
+    afk.x = -10;
+    afk.z = 5;
+    stepWorldFrame(state, [{ type: 'useSkill', actorId: 'player_2', slot: 1, aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.5, 60);
+    expect(afk.contribution.healing).toBe(0);
+
+    const guard = state.enemies.find((e) => e.zone === 'platform')!;
+    guard.hp = 5;
+    state.player.x = guard.x - 1.4;
+    state.player.z = guard.z;
+    stepWorldFrame(state, [{ type: 'basicAttack', actorId: 'player_1', aimAngle: 0 }], 1 / 60);
+    advanceSeconds(state, 0.5, 60);
+    expect(guard.aiPhase).toBe('dead');
+    expect(afk.exp).toBe(0);
+    expect(getItemQty(state, 'scrap_metal', afk)).toBe(0);
+  });
 });

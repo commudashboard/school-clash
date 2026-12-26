@@ -1,9 +1,10 @@
 // HUD ภาษาไทย Phase 2 ของ "คืนคลื่นซ้อน":
 // - แสดงสกิล 1–4 แบบไดนามิกตามอาวุธทั้ง 4 สายที่สวมใส่
-// - แสดงสถานะน้ำขึ้น–ลงที่ท่าเรือ, ปาร์ตี้ 2–4 คน, ช่องแชตปาร์ตี้, และรอยเสียง [Q] (ของตัวเองหรือที่เพื่อนแชร์)
+// - แสดงสถานะน้ำขึ้น–ลงที่ท่าเรือ, ปาร์ตี้ 2–8 คน, ช่องแชตปาร์ตี้, และรอยเสียง [Q] (ของตัวเองหรือที่เพื่อนแชร์)
 
 import { getZoneAt, getZoneNameTh, WORLD_NPCS } from '../nf/data/mapData';
 import { getQuestObjective } from '../nf/data/quests';
+import { LEVEL_CAP, skillCooldown } from '../nf/training';
 import { getWeaponKit } from '../nf/data/weapons';
 import type { NetStatus } from '../nf/netClient';
 import { getItemQty } from '../nf/progression';
@@ -135,7 +136,7 @@ export class NfHud {
           <button class="nf-skill-btn" data-el="btn-atk">
             <span class="nf-key-tag">J / คลิก</span>
             <span class="nf-skill-name" data-el="atk-name">กระบอง 3 จังหวะ</span>
-            <span class="nf-skill-cost">ฟรี · คอมโบ</span>
+            <span class="nf-skill-cost">ยืนตี · แทรก 1–4</span>
           </button>
           ${[1, 2, 3, 4]
             .map(
@@ -270,9 +271,9 @@ export class NfHud {
     this.stFillEl.style.width = `${Math.max(0, Math.min(100, (p.stamina / Math.max(1, p.maxStamina)) * 100))}%`;
     this.stTxtEl.textContent = `${Math.floor(p.stamina)} / ${p.maxStamina}`;
 
-    const expPct = p.level >= 5 ? 100 : Math.min(100, (p.exp / Math.max(1, p.expToNext)) * 100);
+    const expPct = p.level >= LEVEL_CAP ? 100 : Math.min(100, (p.exp / Math.max(1, p.expToNext)) * 100);
     this.expFillEl.style.width = `${expPct}%`;
-    this.expTxtEl.textContent = p.level >= 5 ? 'MAX' : `${p.exp} / ${p.expToNext}`;
+    this.expTxtEl.textContent = p.level >= LEVEL_CAP ? 'MAX' : `${p.exp} / ${p.expToNext}`;
 
     const zone = getZoneAt(p.x);
     if (zone === 'pier') {
@@ -286,14 +287,14 @@ export class NfHud {
     this.questEl.textContent = `🎯 ${getQuestObjective(state.questStage, getItemQty(state, 'scrap_metal'), state.flags.breakerFlipped)}`;
 
     // อัปเดตชื่อสกิล 1–4 บน Hotbar อัตโนมัติเมื่อสลับอาวุธทั้ง 4 สาย!
-    const wSig = `${p.weaponKind}:${p.sweepMod}`;
+    const wSig = `${p.weaponKind}:${p.sweepMod}:${p.training.paths[p.weaponKind].mask}`;
     if (wSig !== this.lastWeaponSig) {
       this.lastWeaponSig = wSig;
       const kit = getWeaponKit(p.weaponKind, p.sweepMod);
       this.atkNameEl.textContent = kit.nameTh;
       kit.skills.forEach((sp, i) => {
         this.skillBtns[i].nameEl.textContent = sp.nameTh;
-        this.skillBtns[i].costEl.textContent = `${sp.staminaCost} ST · ${sp.cooldown}s`;
+        this.skillBtns[i].costEl.textContent = `${sp.staminaCost} ST · ${skillCooldown(p,sp.cooldown)}s`;
       });
     }
 
@@ -316,7 +317,7 @@ export class NfHud {
     this.skBtn.classList.toggle('active', activePanel === 'skills');
     this.mapBtn.classList.toggle('active', activePanel === 'map');
     this.coopBtn.classList.toggle('active', activePanel === 'coop');
-    this.coopBtn.textContent = net.connected ? `🟢 ห้อง ${net.roomCode} (${state.players.length}/4)` : '👥 ปาร์ตี้ [P]';
+    this.coopBtn.textContent = net.connected ? `🟢 ห้อง ${net.roomCode} (${state.players.length}/8)` : 'ลานวิทยุ [P]';
     this.shakeBtn.textContent = state.screenShakeEnabled ? '📳' : '📴';
 
     const needsLv3Mod = p.level >= 3 && p.sweepMod === 'none' ? 1 : 0;
@@ -339,7 +340,7 @@ export class NfHud {
           const wait = document.createElement('div');
           wait.style.fontSize = '12px';
           wait.style.color = '#93c5fd';
-          wait.textContent = `ห้อง ${net.roomCode ?? '-'} · รอเพื่อนเข้าร่วม (สูงสุด 4 คน)`;
+          wait.textContent = `ห้อง ${net.roomCode ?? '-'} · รอเพื่อนเข้าร่วม (สูงสุด 8 คน)`;
           this.partyBoxEl.appendChild(wait);
         } else {
           for (const t of teammates) {
@@ -374,7 +375,7 @@ export class NfHud {
         }
       }
       const lastMsg = state.chatLog[state.chatLog.length - 1];
-      const chatSig = `${state.chatLog.length}:${lastMsg?.id ?? ''}`;
+      const chatSig = `${net.roomCode ?? ''}:${state.chatLog.length}:${lastMsg?.id ?? ''}:${lastMsg?.text ?? ''}`;
       if (chatSig !== this.lastChatSig) {
         this.lastChatSig = chatSig;
         this.chatLogEl.innerHTML = '';
@@ -392,6 +393,8 @@ export class NfHud {
     } else {
       this.partyBoxEl.classList.add('hidden');
       this.chatBoxEl.classList.add('hidden');
+      this.lastChatSig = '';
+      this.lastPartySig = '__init__';
     }
 
     // เป้าหมายปัจจุบัน
@@ -408,7 +411,8 @@ export class NfHud {
     if (shownEnemy) {
       this.targetBoxEl.classList.remove('hidden');
       const phaseTag = shownEnemy.archetype === 'boss_stationmaster' ? ` (เฟส ${shownEnemy.bossPhase})` : '';
-      this.targetNameEl.textContent = `${shownEnemy.nameTh}${phaseTag}`;
+      const approaching = p.autoAttackTarget && p.targetEnemyId === shownEnemy.id && p.path.length > 0;
+      this.targetNameEl.textContent = `${shownEnemy.nameTh}${phaseTag}${approaching ? ' · กำลังเข้าระยะ' : ''}`;
       this.targetHpTxtEl.textContent = shownEnemy.archetype === 'dummy'
         ? 'หุ่นฝึกซ้อม'
         : `${Math.ceil(shownEnemy.hp)} / ${shownEnemy.maxHp}`;
@@ -417,9 +421,11 @@ export class NfHud {
       this.targetBoxEl.classList.add('hidden');
     }
 
-    // ปุ่มรอยเสียง [Q] (เช็กทั้งของตัวเองและรอยของเพื่อนที่เปิดอนุญาต!)
+    // ปุ่มรอยเสียง [Q] (เช็กทั้งของตัวเองและรอยของเพื่อนที่เปิดอนุญาตในระยะ <= 22m!)
     const ownTrace = state.soundTraces.find((t) => t.ownerId === p.id && !t.consumed);
-    const sharedTrace = !ownTrace ? state.soundTraces.find((t) => t.sharedWithParty && !t.consumed) : null;
+    const sharedTrace = !ownTrace
+      ? state.soundTraces.find((t) => t.sharedWithParty && !t.consumed && Math.hypot(t.x - p.x, t.z - p.z) <= 22.0)
+      : null;
     const activeTrace = ownTrace ?? sharedTrace;
     if (activeTrace) {
       this.qBtn.classList.toggle('trace-ready', !activeTrace.armed);

@@ -7,3 +7,6 @@ dist/
 .firebase/
 .superpowers/
 server/profiles.json
+server/test-profiles.json
+server/*profiles.json.tmp
+server/*.sqlite*

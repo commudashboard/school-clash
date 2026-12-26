@@ -132,6 +132,11 @@ export const ENEMY_TEMPLATES: Record<EnemyArchetype, EnemyTemplate> = {
     frontalBlockRatio: 0,
     respawnSec: 22
   },
+  signal_guard: {
+    archetype: 'signal_guard', nameTh: 'เงาผู้ตรวจตั๋ว', maxHp: 320, armor: 5, radius: 0.64,
+    moveSpeed: 3.5, aggroRange: 8, leashRange: 12, attackRange: 2.6,
+    damage: 29, expReward: 160, material: 'metal', frontalBlockRatio: 0.4, respawnSec: 18
+  },
   pier_crane_boss: {
     archetype: 'pier_crane_boss',
     nameTh: 'เงาคนคุมเครนท่าเรือ',
@@ -181,5 +186,9 @@ export const INITIAL_ENEMY_SPAWNS: readonly EnemySpawnPoint[] = [
   // โซน 4: ท่าเรือศิลาเวหา (Phase 2)
   { id: 'pier_smuggler_1', archetype: 'pier_smuggler', zone: 'pier', x: 58.0, z: 4.0, patrolX: 60.5, patrolZ: -1.5 },
   { id: 'pier_announcer_1', archetype: 'announcer', zone: 'pier', x: 73.2, z: -5.0, patrolX: 73.2, patrolZ: -8.0 },
-  { id: 'pier_crane_boss', archetype: 'pier_crane_boss', zone: 'pier', x: 74.5, z: 0.5, patrolX: 73.0, patrolZ: 3.5 }
+  { id: 'pier_crane_boss', archetype: 'pier_crane_boss', zone: 'pier', x: 74.5, z: 0.5, patrolX: 73.0, patrolZ: 3.5 },
+  { id: 'platform_guard_w', archetype: 'signal_guard', zone: 'platform', x: 86, z: 1, patrolX: 89, patrolZ: -2 },
+  { id: 'platform_runner', archetype: 'courier', zone: 'platform', x: 90, z: 9, patrolX: 82, patrolZ: 9 },
+  { id: 'platform_guard_e', archetype: 'signal_guard', zone: 'platform', x: 97, z: -3, patrolX: 94, patrolZ: -7 },
+  { id: 'platform_voice', archetype: 'announcer', zone: 'platform', x: 99, z: 4, patrolX: 99, patrolZ: 1 }
 ];

@@ -1,6 +1,7 @@
 // ระบบบันทึกและโหลดความคืบหน้าในเครื่อง + เซิร์ฟเวอร์ (Version 1 compatible)
 
 import { syncPlayerDerivedCaps } from './combat';
+import { expFor, LEVEL_CAP, loadTraining, type Training } from './training';
 import type {
   AppearanceConfig,
   EquipmentLoadout,
@@ -26,6 +27,7 @@ export interface SavePayloadV1 {
   stats: PlayerStats;
   sweepMod: SkillModId;
   weaponUpgradeLevel: number;
+  training?: Training;
   equipment: EquipmentLoadout;
   inventory: InventoryEntry[];
   questStage: QuestStage;
@@ -49,6 +51,7 @@ export function serializeWorldSave(state: WorldState): string {
     stats: { ...p.stats },
     sweepMod: p.sweepMod,
     weaponUpgradeLevel: p.weaponUpgradeLevel,
+    training: p.training,
     equipment: { ...p.equipment },
     inventory: p.inventory.map((e) => ({ ...e })),
     questStage: state.questStage,
@@ -73,11 +76,12 @@ export function applySerializedSave(state: WorldState, rawJson: string): boolean
     if (parsed.appearance) {
       p.appearance = { ...p.appearance, ...parsed.appearance };
     }
-    if (typeof parsed.level === 'number' && parsed.level >= 1 && parsed.level <= 5) {
+    if (typeof parsed.level === 'number' && parsed.level >= 1 && parsed.level <= LEVEL_CAP) {
       p.level = Math.floor(parsed.level);
     }
     if (typeof parsed.exp === 'number' && parsed.exp >= 0) p.exp = Math.floor(parsed.exp);
-    if (typeof parsed.expToNext === 'number' && parsed.expToNext > 0) p.expToNext = Math.floor(parsed.expToNext);
+    p.expToNext = expFor(p.level);
+    p.training = loadTraining(parsed.training,p.level);
     if (typeof parsed.statPoints === 'number' && parsed.statPoints >= 0) p.statPoints = Math.floor(parsed.statPoints);
     if (parsed.stats) {
       p.stats = {

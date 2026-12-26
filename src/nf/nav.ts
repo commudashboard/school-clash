@@ -154,7 +154,7 @@ export function hasLineOfSight(
   return true;
 }
 
-// ===== Grid A* Pathfinding ครอบคลุมครบ 4 โซน (100m × 30m) =====
+// ===== Grid A* Pathfinding ครอบคลุมครบ 5 โซน (124m × 30m) =====
 const CELL_SIZE = 0.85;
 const GRID_COLS = Math.ceil((WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX) / CELL_SIZE);
 const GRID_ROWS = Math.ceil((WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ) / CELL_SIZE);
@@ -245,7 +245,8 @@ export function findPath(
 
   let found = false;
   let iterations = 0;
-  while (openSet.length > 0 && iterations < 2200) {
+  const maxIterations = Math.max(6500, total + 1000);
+  while (openSet.length > 0 && iterations < maxIterations) {
     iterations++;
     let bestPos = 0;
     let current = openSet[0];

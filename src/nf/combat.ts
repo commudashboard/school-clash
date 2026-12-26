@@ -1,6 +1,8 @@
 // ระบบต่อสู้ Phase 2: ครบ 4 อาวุธ × 4 สกิล, รอยเสียง [Q] แบบแชร์ปาร์ตี้ Single-Trigger Lock, และ Local Hitstop 0.05 วิ
 
 import { getItemDef, getWeaponKindFromItem } from './data/items';
+import { isInSafeZone } from './data/mapData';
+import { skillCooldown } from './training';
 import {
   COMBO_RESET_WINDOW_SEC,
   DASH_DISTANCE_M,
@@ -38,8 +40,9 @@ export function normalizeAngle(a: number): number {
 }
 
 export function getDerivedStats(p: PlayerState): DerivedStats {
-  let eqAtk = 0;
-  let eqDef = 0;
+  const {mask,forge} = p.training.paths[p.weaponKind];
+  let eqAtk = forge + ((mask & 1) ? 2 : 0) + ((mask & 2) ? 4 : 0);
+  let eqDef = p.training.armor + ((mask & 4) ? 3 : 0);
   let eqHp = 0;
   let eqSpd = 0;
   let eqRegen = 0;
@@ -61,7 +64,7 @@ export function getDerivedStats(p: PlayerState): DerivedStats {
     maxStamina: PLAYER_BASE_MAX_STAMINA,
     atkBonus: p.stats.power * 2 + eqAtk,
     defense: Math.floor(p.stats.endurance * 0.7) + eqDef,
-    moveSpeed: 5.0 + p.stats.agility * 0.2 + eqSpd,
+    moveSpeed: 5.0 + Math.min(15,p.stats.agility) * 0.2 + eqSpd,
     staminaRegen: PLAYER_STAMINA_REGEN_PER_SEC + p.stats.agility * 0.8 + eqRegen
   };
 }
@@ -143,13 +146,17 @@ export function syncPrimarySoundTraceRef(state: WorldState): void {
   state.soundTrace = state.soundTraces.find((t) => t.ownerId === state.player.id && !t.consumed) ?? null;
 }
 
-function beginAttack(state: WorldState, p: PlayerState, spec: AttackSpec, angle: number): boolean {
-  if (p.attack || p.dashTimer > 0) return false;
+function beginAttack(state: WorldState, p: PlayerState, kind: 'basic' | 'skill', spec: AttackSpec, angle: number): boolean {
+  // A skill can replace a basic swing in any phase. Validate before replacing it.
+  if (p.dashTimer > 0 || (p.attack && !(kind === 'skill' && p.attack.kind === 'basic'))) return false;
   if (!spendStamina(p, spec.staminaCost)) return false;
 
   const derived = getDerivedStats(p);
+  p.bufferedStrike = undefined;
   p.facingAngle = angle;
   p.path = [];
+  p.vx = 0;
+  p.vz = 0;
 
   // คำนวณระยะจริงกรณีกระสุนหยุดที่กำแพง (เครื่องยิงหมุดแม่เหล็ก)
   let effectiveReach = spec.reach;
@@ -182,6 +189,7 @@ function beginAttack(state: WorldState, p: PlayerState, spec: AttackSpec, angle:
   }
 
   p.attack = {
+    kind,
     spec,
     specId: spec.id,
     phase: 'windup',
@@ -217,16 +225,27 @@ function beginAttack(state: WorldState, p: PlayerState, spec: AttackSpec, angle:
   return true;
 }
 
+function nextComboStep(actor: PlayerState): 1 | 2 | 3 {
+  return actor.comboResetTimer > 0 && actor.comboStep > 0 && actor.comboStep < 3
+    ? ((actor.comboStep + 1) as 2 | 3)
+    : 1;
+}
+
+export function inBasicAttackRange(actor: PlayerState, target: EnemyState): boolean {
+  const kit = getWeaponKit(actor.weaponKind, actor.sweepMod);
+  const spec = kit.combo[nextComboStep(actor) - 1];
+  const reach = spec.targetCentered ? spec.width : spec.reach + target.radius;
+  return Math.hypot(target.x - actor.x, target.z - actor.z) <= reach;
+}
+
 export function tryBasicAttack(state: WorldState, aimAngle?: number, actor: PlayerState = state.player): boolean {
   if (actor.attack || actor.dashTimer > 0) return false;
   const kit = getWeaponKit(actor.weaponKind, actor.sweepMod);
-  const nextStep: 1 | 2 | 3 = actor.comboResetTimer > 0 && actor.comboStep > 0 && actor.comboStep < 3
-    ? ((actor.comboStep + 1) as 2 | 3)
-    : 1;
+  const nextStep = nextComboStep(actor);
   const spec = kit.combo[nextStep - 1];
   const angle = aimAngle ?? actor.facingAngle;
 
-  if (!beginAttack(state, actor, spec, angle)) return false;
+  if (!beginAttack(state, actor, 'basic', spec, angle)) return false;
   actor.comboStep = nextStep;
   actor.comboResetTimer = COMBO_RESET_WINDOW_SEC;
   return true;
@@ -238,21 +257,22 @@ export function tryUseSkill(
   aimAngle?: number,
   actor: PlayerState = state.player
 ): boolean {
-  if (actor.attack || actor.dashTimer > 0) return false;
   const kit = getWeaponKit(actor.weaponKind, actor.sweepMod);
   const spec = kit.skills[slot - 1];
   const cd = slot === 1 ? actor.skill1Cd : slot === 2 ? actor.skill2Cd : slot === 3 ? actor.skill3Cd : actor.skill4Cd;
   if (cd > 0) return false;
 
   const angle = aimAngle ?? actor.facingAngle;
-  if (!beginAttack(state, actor, spec, angle)) return false;
+  if (!beginAttack(state, actor, 'skill', spec, angle)) return false;
 
-  if (slot === 1) actor.skill1Cd = spec.cooldown;
-  else if (slot === 2) actor.skill2Cd = spec.cooldown;
-  else if (slot === 3) actor.skill3Cd = spec.cooldown;
-  else actor.skill4Cd = spec.cooldown;
+  const cooldown = skillCooldown(actor,spec.cooldown);
+  if (slot === 1) actor.skill1Cd = cooldown;
+  else if (slot === 2) actor.skill2Cd = cooldown;
+  else if (slot === 3) actor.skill3Cd = cooldown;
+  else actor.skill4Cd = cooldown;
 
   actor.comboStep = 0;
+  actor.comboResetTimer = 0;
   return true;
 }
 
@@ -277,6 +297,7 @@ export function tryDash(
     dz = Math.sin(actor.facingAngle);
   }
 
+  actor.bufferedStrike = undefined;
   actor.attack = null;
   actor.path = [];
   actor.autoAttackTarget = false;
@@ -552,6 +573,8 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
     p.guardReflect = spec.guardReflect ?? 12;
   }
 
+  const inCombatZone = !isInSafeZone(p.x, p.z);
+
   // 4. โล่ล้อเหล็ก สกิล 3 "เรียกสายตา"
   if (spec.tauntRadius && spec.tauntDuration) {
     let taunted = 0;
@@ -566,7 +589,7 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
     if (spec.selfShield) {
       p.shieldHp = Math.max(p.shieldHp, spec.selfShield);
       p.shieldTimer = Math.max(p.shieldTimer, 5.0);
-      p.contribution.blocked += spec.selfShield + taunted * 10;
+      if (inCombatZone) p.contribution.blocked += spec.selfShield + taunted * 10;
     }
     state.events.push({ type: 'tauntPulse', actorId: p.id, x: p.x, z: p.z, radius: spec.tauntRadius });
   }
@@ -574,7 +597,7 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
   // 5. โล่ล้อเหล็ก สกิล 4 "ป้อมเคลื่อนที่"
   if (spec.bastionDuration) {
     p.bastionTimer = spec.bastionDuration;
-    p.contribution.blocked += 25;
+    if (inCombatZone) p.contribution.blocked += 25;
   }
 
   // 6. ส้อมเสียงยาว สกิล 1 "ปรับคลื่น" — ฟื้นพลังตัวเองและเพื่อนร่วมทีม!
@@ -587,7 +610,7 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
         totalHealed += Math.max(10, ally.hp - before); // นับคะแนนช่วยเหลือแม้เพื่อนเลือดใกล้เต็ม
       }
     }
-    p.contribution.healing += totalHealed;
+    if (inCombatZone) p.contribution.healing += totalHealed;
     state.events.push({ type: 'partyHeal', actorId: p.id, x: p.x, z: p.z, amount: spec.healPartyAmount, radius: spec.reach });
   }
 
@@ -599,7 +622,7 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
         ally.stamina = Math.min(ally.maxStamina, ally.stamina + 12);
         ally.shieldHp = Math.max(ally.shieldHp, 10);
         ally.shieldTimer = Math.max(ally.shieldTimer, 2.5);
-        p.contribution.healing += 14;
+        if (inCombatZone) p.contribution.healing += 14;
       }
     }
   }
@@ -610,7 +633,7 @@ function executeNonDamageSpecials(state: WorldState, p: PlayerState, spec: Attac
       if (Math.hypot(ally.x - p.x, ally.z - p.z) <= spec.reach) {
         ally.shieldHp = Math.max(ally.shieldHp, spec.partyShieldAmount);
         ally.shieldTimer = Math.max(ally.shieldTimer, spec.partyShieldDuration);
-        p.contribution.healing += spec.partyShieldAmount;
+        if (inCombatZone) p.contribution.healing += spec.partyShieldAmount;
       }
     }
     state.events.push({
@@ -647,7 +670,7 @@ export function stepPlayerCombat(state: WorldState, p: PlayerState, dt: number):
 
   if (p.staminaDelay > 0) {
     p.staminaDelay = Math.max(0, p.staminaDelay - dt);
-  } else if (!p.attack && p.dashTimer <= 0) {
+  } else if (p.attack?.kind !== 'skill' && p.dashTimer <= 0) {
     const derived = getDerivedStats(p);
     p.stamina = Math.min(p.maxStamina, p.stamina + derived.staminaRegen * dt);
   }

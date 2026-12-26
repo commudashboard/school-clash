@@ -8,6 +8,7 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getItemDef, getWeaponKindFromItem } from '../nf/data/items';
+import { strikePose } from './strikePose';
 import type {
   AppearanceConfig,
   EnemyArchetype,
@@ -531,7 +532,7 @@ function tintSmoothMaterial(
   return mat;
 }
 
-// ===== ตัวละครผู้เล่น 3D ทรงมนสมจริง (เปลี่ยนชุด 3D + อาวุธ 4 สาย + Co-op 2–4 คน!) =====
+// ===== ตัวละครผู้เล่น 3D ทรงมนสมจริง (เปลี่ยนชุด 3D + อาวุธ 4 สาย + Co-op 2–8 คน!) =====
 export class ModularHeroRig {
   public readonly root = new THREE.Group();
   public readonly bodyPivot = new THREE.Group();
@@ -568,6 +569,8 @@ export class ModularHeroRig {
   private lastAttackId = '';
   private hasSyncedPos = false;
   private currentYaw = 0;
+  private strikeTime = 0;
+  private previousPhaseTime = -1;
 
   constructor(private readonly bundle: NfModelBundle, showNameTag = false) {
     this.root.add(this.bodyPivot);
@@ -808,8 +811,8 @@ export class ModularHeroRig {
     this.swappedMeshes.push(cloned);
   }
 
-  public syncEquipment(appearance: AppearanceConfig, equipment: EquipmentLoadout): void {
-    const sig = JSON.stringify({ appearance, equipment });
+  public syncEquipment(appearance: AppearanceConfig, equipment: EquipmentLoadout, forge = 0, armor = 0): void {
+    const sig = JSON.stringify({ appearance, equipment, forge, armor });
     if (sig === this.lastLoadoutSig) return;
     this.lastLoadoutSig = sig;
 
@@ -873,12 +876,18 @@ export class ModularHeroRig {
 
     if (
       topDef &&
-      (topDef.rarity === 'rare' || topDef.rarity === 'epic' || topDef.partSource === 'swat') &&
+      (armor > 0 || topDef.rarity === 'rare' || topDef.rarity === 'epic' || topDef.partSource === 'swat') &&
       this.spine2 &&
       this.armL &&
       this.armR
     ) {
-      const trim = createTacticalShoulderTrim(topDef.accentColor ?? '#f59e0b', topDef.primaryColor ?? '#334155');
+      const accent = armor >= 10 ? '#ffd568' : armor >= 5 ? '#a78bfa' : topDef.accentColor;
+      const trim = createTacticalShoulderTrim(accent ?? '#f59e0b', topDef.primaryColor ?? '#334155');
+      if (armor > 0) {
+        const rim = markOwnMesh(new THREE.Mesh(new THREE.TorusGeometry(.048,.006,6,6),
+          new THREE.MeshStandardMaterial({color:0xe2e8f0,metalness:.7,roughness:.25})));
+        trim.chestBadge.add(rim);
+      }
       this.spine2.add(trim.chestBadge);
       this.armL.add(trim.padL);
       this.armR.add(trim.padR);
@@ -924,7 +933,7 @@ export class ModularHeroRig {
     const wDef = getItemDef(equipment.weapon);
     const wKind = getWeaponKindFromItem(equipment.weapon);
     const tier = wDef?.weaponTier ?? 0;
-    const glow = wDef?.weaponGlowHex ?? 0xf59e0b;
+    const glow = forge >= 15 ? 0xffb331 : forge >= 10 ? 0xc084fc : forge >= 5 ? 0x22d3ee : wDef?.weaponGlowHex ?? 0xf59e0b;
 
     if (wKind === 'railgun') {
       if (this.handR) {
@@ -956,9 +965,23 @@ export class ModularHeroRig {
       }
     }
 
+    // Illuminated rank bands on the grip, or concentric arcs on the shield face.
+    for (const holder of [this.weaponGroupL,this.weaponGroupR]) {
+      if (!holder) continue;
+      const shield = wKind === 'shield' && holder === this.weaponGroupL;
+      const rail = wKind === 'railgun';
+      for (let i=0; i<Math.ceil(forge/5); i++) {
+        const ring = markOwnMesh(new THREE.Mesh(
+          new THREE.TorusGeometry(shield ? .125+i*.04 : rail ? .057 : .026,.006,6,24),
+          new THREE.MeshStandardMaterial({color:glow,emissive:glow,emissiveIntensity:1.2})));
+        if (shield) { ring.rotation.y=Math.PI/2; ring.position.x=-.028; }
+        else { ring.rotation.x=Math.PI/2; ring.position.set(0,.16+i*.024,rail ? .02 : 0); }
+        holder.add(ring);
+      }
+    }
     const lightHost = this.weaponGroupR ?? this.weaponGroupL;
-    if (lightHost && (tier >= 1 || wKind !== 'baton')) {
-      this.weaponLight = new THREE.PointLight(glow, tier >= 2 ? 1.8 : 1.15, 4.4);
+    if (lightHost && (tier >= 1 || forge >= 5 || wKind !== 'baton')) {
+      this.weaponLight = new THREE.PointLight(glow, tier >= 2 || forge >= 10 ? 1.8 : 1.15, 4.4);
       this.weaponLight.position.set(0, 0.45, 0.08);
       lightHost.add(this.weaponLight);
     }
@@ -991,15 +1014,15 @@ export class ModularHeroRig {
   }
 
   public sync(player: PlayerState, dt: number): void {
-    this.syncEquipment(player.appearance, player.equipment);
+    this.syncEquipment(player.appearance, player.equipment, player.training.paths[player.weaponKind].forge, player.training.armor);
     this.updateNameSprite(player.name, player.weaponKind);
 
     const distToTarget = Math.hypot(player.x - this.root.position.x, player.z - this.root.position.z);
-    if (!this.hasSyncedPos || distToTarget > 4.0) {
+    if (!this.hasSyncedPos || distToTarget > 4.0 || player.attack?.kind === 'basic') {
       this.root.position.set(player.x, 0, player.z);
       this.hasSyncedPos = true;
     } else {
-      const alpha = Math.min(1, dt * 18);
+      const alpha = 1 - Math.exp(-24 * dt);
       this.root.position.x += (player.x - this.root.position.x) * alpha;
       this.root.position.z += (player.z - this.root.position.z) * alpha;
     }
@@ -1009,7 +1032,7 @@ export class ModularHeroRig {
     let diff = targetYaw - this.currentYaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    this.currentYaw += diff * Math.min(1, dt * 16);
+    this.currentYaw += diff * (1 - Math.exp(-(player.attack ? 32 : 19) * dt));
 
     let proceduralTwist = 0;
     let proceduralLeanX = 0;
@@ -1021,8 +1044,10 @@ export class ModularHeroRig {
       this.lastAttackId = '';
     } else if (player.attack) {
       const atk = player.attack;
-      const keySig = `${atk.specId}:${atk.angle.toFixed(2)}`;
-      const isFresh = keySig !== this.lastAttackId;
+      const keySig = atk.specId;
+      const phaseTime = atk.elapsed + (atk.phase==='windup' ? 0 : atk.windup) + (atk.phase==='recovery' ? atk.active : 0);
+      const isFresh = keySig !== this.lastAttackId || phaseTime < this.previousPhaseTime;
+      this.previousPhaseTime = phaseTime;
       this.lastAttackId = keySig;
 
       const pWind = atk.phase === 'windup' ? Math.min(1, atk.elapsed / Math.max(0.01, atk.windup)) : 1;
@@ -1083,6 +1108,28 @@ export class ModularHeroRig {
           this.play('cast', 0.06, 1.6, isFresh);
           proceduralLeanX = 0.06 * (1 - pRec);
           break;
+      }
+      if (atk.kind === 'basic') {
+        // Smooth 20 Hz network snapshots without running past a hitstop or the end of the swing.
+        const duration = atk.windup + atk.active + atk.recovery;
+        if (isFresh) this.strikeTime = phaseTime;
+        else if (player.localHitstopTimer <= 0) {
+          this.strikeTime = Math.max(phaseTime, Math.min(this.strikeTime+dt, phaseTime+.05, duration));
+        }
+        const t = this.strikeTime;
+        const u = t < atk.windup ? .35*t/atk.windup :
+          t < atk.windup+atk.active ? .35+.20*(t-atk.windup)/atk.active :
+          .55+.45*(t-atk.windup-atk.active)/Math.max(.001,atk.recovery);
+        const pose = strikePose(player.weaponKind, player.comboStep, u);
+        proceduralTwist = pose.yaw;
+        proceduralLeanX = pose.lean;
+        proceduralDropY = -Math.abs(pose.recoil);
+        const action = this.actions[this.currentAnim];
+        if (action) {
+          // Advance crossfades in the mixer, but sample this clip at the gameplay phase.
+          action.timeScale = 0;
+          action.time = THREE.MathUtils.clamp(u,0,.999) * action.getClip().duration;
+        }
       }
     } else {
       this.lastAttackId = '';
@@ -1356,7 +1403,7 @@ export class EnemyActor3D {
   }
 
   private buildHumanoidEnemy(bundle: NfModelBundle, archetype: EnemyArchetype): void {
-    const isTactical = archetype === 'welder' || archetype === 'boss_stationmaster' || archetype === 'pier_crane_boss';
+    const isTactical = archetype === 'welder' || archetype === 'signal_guard' || archetype === 'boss_stationmaster' || archetype === 'pier_crane_boss';
     const isFemaleRpm = archetype === 'announcer';
 
     const template = isTactical
@@ -1411,6 +1458,10 @@ export class EnemyActor3D {
               mat.emissive.setHex(0x431407);
               mat.emissiveIntensity = 0.2;
             }
+          } else if (archetype === 'signal_guard') {
+            mat.color.set(isVisor ? '#fef08a' : '#534077');
+            mat.emissive.setHex(isVisor ? 0xfbbf24 : 0x30164d);
+            mat.emissiveIntensity = isVisor ? 1.8 : .32;
           } else if (archetype === 'welder') {
             if (isVisor) {
               mat.color.set('#f59e0b');

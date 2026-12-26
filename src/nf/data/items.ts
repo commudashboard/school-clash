@@ -44,6 +44,12 @@ export const FACTIONS: readonly FactionMeta[] = [
 ];
 
 export const ITEM_CATALOG: Record<string, ItemDef> = {
+  top_relay_champ: {
+    id: 'top_relay_champ', nameTh: 'เสื้อทีมส่งสัญญาณ',
+    descTh: 'ที่ระลึกสำหรับทีมผู้ชนะศึกส่งสัญญาณกลับบ้าน',
+    category: 'equipment', slot: 'top', rarity: 'epic', partSource: 'swat',
+    primaryColor: '#133249', secondaryColor: '#25e9ea', accentColor: '#ffcc53'
+  },
   // ===== อาวุธครบ 4 สาย (เปลี่ยนแล้วท่าโจมตี สกิล 1–4 และโมเดล 3D ในมือเปลี่ยนทันที!) =====
   weapon_baton_base: {
     id: 'weapon_baton_base',
@@ -353,6 +359,10 @@ export const ITEM_CATALOG: Record<string, ItemDef> = {
   },
 
   // ===== วัตถุดิบ & ไอเทมภารกิจ =====
+  signal_core: {
+    id: 'signal_core', nameTh: 'แกนสัญญาณ', category: 'material', rarity: 'rare',
+    descTh: 'เก็บจากศัตรูเกราะหนัก บอส และผู้เฝ้าชานชาลา ใช้ร่วมกับเศษโลหะที่เมนู I'
+  },
   scrap_metal: {
     id: 'scrap_metal',
     nameTh: 'เศษโลหะ',

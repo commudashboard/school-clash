@@ -1,7 +1,7 @@
 // โครงสร้างข้อมูลกลางของเกม "คืนคลื่นซ้อน" (Night Frequency — Phase 1 + Phase 2 Co-op & 4 Weapons)
 // แยกขาดจาก Three.js และ DOM 100% เพื่อรันบน Vitest และ Node.js Authoritative Server ได้ตรงกัน
 
-export type ZoneId = 'courtyard' | 'market' | 'futsal' | 'pier';
+export type ZoneId = 'courtyard' | 'market' | 'futsal' | 'pier' | 'platform';
 
 export type FactionId = 'bridge_crew' | 'sound_archivists' | 'taillight_unit';
 
@@ -25,6 +25,7 @@ export type EnemyArchetype =
   | 'boss_stationmaster'
   | 'boss_speaker'
   | 'pier_smuggler'
+  | 'signal_guard'
   | 'pier_crane_boss';
 
 export type QuestStage =
@@ -171,6 +172,7 @@ export interface AttackSpec {
 export type CombatPhase = 'idle' | 'windup' | 'active' | 'recovery';
 
 export interface ActiveAttackState {
+  kind: 'basic' | 'skill';
   spec: AttackSpec;
   specId: string;
   phase: CombatPhase;
@@ -298,6 +300,8 @@ export interface PlayerState {
   stats: PlayerStats;
   sweepMod: SkillModId;
   weaponUpgradeLevel: number;
+  training: import('./training').Training;
+  bufferedStrike?: { until: number; aimAngle?: number };
   weaponKind: WeaponKind;
 
   comboStep: 0 | 1 | 2 | 3;
@@ -489,6 +493,7 @@ export type WorldCommand =
   | { type: 'triggerTrace'; actorId?: string }
   | { type: 'toggleShareTrace'; actorId?: string }
   | { type: 'interact'; actorId?: string }
+  | { type: 'develop'; actorId?: string; choice: import('./training').Choice }
   | { type: 'allocateStat'; actorId?: string; stat: keyof PlayerStats }
   | { type: 'respecStats'; actorId?: string }
   | { type: 'chooseSweepMod'; actorId?: string; mod: Exclude<SkillModId, 'none'> }
@@ -501,13 +506,15 @@ export type WorldCommand =
   | { type: 'toggleAllyVfx' };
 
 export interface WorldState {
+  relay?: import('./relay').Relay | null;
+  plaza?: import('./community').Plaza;
   version: number;
   time: number;
   accumulator: number;
   rngState: number;
   /** ผู้เล่นหลักของเครื่องนี้ (alias ไปยัง players[0] เพื่อให้โค้ดและเทสต์ระยะ 1 ใช้ต่อได้ 100%) */
   player: PlayerState;
-  /** รายชื่อผู้เล่นทั้งหมดในห้อง 1–4 คน (รองรับ Authoritative Co-op Server!) */
+  /** รายชื่อผู้เล่นทั้งหมดในห้อง 1–8 คน (รองรับ Authoritative Co-op Server!) */
   players: PlayerState[];
   enemies: EnemyState[];
   loot: LootDrop[];

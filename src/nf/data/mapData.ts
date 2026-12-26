@@ -1,4 +1,4 @@
-// ข้อมูลแผนที่ต่อเนื่อง 4 โซนในผืนเดียวกัน (100m × 30m: X -22..78, Z -15..15)
+// แผนที่ต่อเนื่อง 5 โซนในผืนเดียวกัน (124m × 30m: X -22..102, Z -15..15)
 // 1. ลานวิทยุของวิทยาลัย (Safe Zone: X -22..4)
 // 2. ตลาดใต้ราง (ซอยแคบ 2 เส้น + เบรกเกอร์เปิดทางลัด: X 4..30)
 // 3. สนามฟุตซอลริมคลอง (บอสนายสถานี + ลำโพง 2 มุม: X 30..52)
@@ -8,7 +8,7 @@ import type { Aabb2D, NpcDef, ZoneId } from '../types';
 
 export const WORLD_BOUNDS = {
   minX: -21.5,
-  maxX: 77.5,
+  maxX: 101.5,
   minZ: -14.5,
   maxZ: 14.5
 } as const;
@@ -39,7 +39,7 @@ export function getZoneAt(x: number): ZoneId {
   if (x < 4.0) return 'courtyard';
   if (x < 30.0) return 'market';
   if (x < 52.0) return 'futsal';
-  return 'pier';
+  return x < 78 ? 'pier' : 'platform';
 }
 
 export function getZoneNameTh(zone: ZoneId): string {
@@ -48,10 +48,14 @@ export function getZoneNameTh(zone: ZoneId): string {
     case 'market': return 'ตลาดใต้ราง';
     case 'futsal': return 'สนามฟุตซอลริมคลอง';
     case 'pier': return 'ท่าเรือศิลาเวหา';
+    case 'platform': return 'ชานชาลาร้าง · สาย 05';
   }
 }
 
 export const WORLD_OBSTACLES: readonly Aabb2D[] = [
+  { id: 'platform_bench_n', minX: 84, maxX: 89, minZ: -6, maxZ: -5 },
+  { id: 'platform_bench_s', minX: 92, maxX: 97, minZ: 5, maxZ: 6 },
+  { id: 'platform_train', minX: 81, maxX: 101.5, minZ: -14.5, maxZ: -11.5 },
   // === โซน 1: ลานวิทยุของวิทยาลัย ===
   { id: 'radio_booth', minX: -19.5, maxX: -14.2, minZ: 4.5, maxZ: 7.4, label: 'โต๊ะวิทยุและซุ้มควบคุม' },
   { id: 'mek_shop', minX: -20.5, maxX: -15.4, minZ: -3.6, maxZ: 1.6, label: 'ร้านซ่อมลุงเมฆ' },
@@ -170,7 +174,7 @@ export const WORLD_NPCS: readonly NpcDef[] = [
   {
     id: 'party_board',
     nameTh: 'กระดานนัดทีม Co-op [P]',
-    roleTh: 'สร้าง/เข้าห้องปาร์ตี้ 2–4 คน',
+    roleTh: 'สร้าง/เข้าห้องปาร์ตี้ 2–8 คน',
     zone: 'courtyard',
     x: -4.7,
     z: -8.8,

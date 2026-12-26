@@ -25,12 +25,12 @@ export interface WeaponKit {
   kind: WeaponKind;
   nameTh: string;
   roleTh: string;
-  autoApproachRange: number;
   combo: readonly [AttackSpec, AttackSpec, AttackSpec];
   skills: readonly [AttackSpec, AttackSpec, AttackSpec, AttackSpec];
 }
 
 // ===== 1. กระบองพับคู่ — สายประชิดและจัดตำแหน่ง =====
+// ระยะตีด้านหน้ารวมระยะก้าวเดิมไว้แล้ว จึงไม่ต้องเลื่อนตัวผู้เล่นขณะตี
 export const BATON_COMBO_SPECS: readonly [AttackSpec, AttackSpec, AttackSpec] = [
   {
     id: 'baton_hit_1',
@@ -40,7 +40,7 @@ export const BATON_COMBO_SPECS: readonly [AttackSpec, AttackSpec, AttackSpec] = 
     damage: 12,
     staminaCost: 0,
     cooldown: 0,
-    reach: 1.6,
+    reach: 1.88,
     arcDeg: 95,
     width: 0,
     pushBack: 0.15,
@@ -50,7 +50,7 @@ export const BATON_COMBO_SPECS: readonly [AttackSpec, AttackSpec, AttackSpec] = 
     heavy: false,
     createsTrace: false,
     interrupts: false,
-    lungeDist: 0.28,
+    lungeDist: 0,
     animKey: 'baton_l'
   },
   {
@@ -61,7 +61,7 @@ export const BATON_COMBO_SPECS: readonly [AttackSpec, AttackSpec, AttackSpec] = 
     damage: 14,
     staminaCost: 0,
     cooldown: 0,
-    reach: 1.75,
+    reach: 2.07,
     arcDeg: 105,
     width: 0,
     pushBack: 0.2,
@@ -71,7 +71,7 @@ export const BATON_COMBO_SPECS: readonly [AttackSpec, AttackSpec, AttackSpec] = 
     heavy: false,
     createsTrace: false,
     interrupts: false,
-    lungeDist: 0.32,
+    lungeDist: 0,
     animKey: 'baton_r'
   },
   {
@@ -82,7 +82,7 @@ export const BATON_COMBO_SPECS: readonly [AttackSpec, AttackSpec, AttackSpec] = 
     damage: 24,
     staminaCost: 0,
     cooldown: 0,
-    reach: 2.2,
+    reach: 2.68,
     arcDeg: 120,
     width: 0,
     pushBack: 0.55,
@@ -92,7 +92,7 @@ export const BATON_COMBO_SPECS: readonly [AttackSpec, AttackSpec, AttackSpec] = 
     heavy: true,
     createsTrace: true,
     interrupts: false,
-    lungeDist: 0.48,
+    lungeDist: 0,
     animKey: 'baton_heavy'
   }
 ];
@@ -374,7 +374,7 @@ const SHIELD_COMBO: readonly [AttackSpec, AttackSpec, AttackSpec] = [
     damage: 13,
     staminaCost: 0,
     cooldown: 0,
-    reach: 1.7,
+    reach: 1.95,
     arcDeg: 100,
     width: 0,
     pushBack: 0.35,
@@ -384,7 +384,7 @@ const SHIELD_COMBO: readonly [AttackSpec, AttackSpec, AttackSpec] = [
     heavy: false,
     createsTrace: false,
     interrupts: false,
-    lungeDist: 0.25,
+    lungeDist: 0,
     animKey: 'shield_bash'
   },
   {
@@ -395,7 +395,7 @@ const SHIELD_COMBO: readonly [AttackSpec, AttackSpec, AttackSpec] = [
     damage: 15,
     staminaCost: 0,
     cooldown: 0,
-    reach: 1.85,
+    reach: 2.15,
     arcDeg: 110,
     width: 0,
     pushBack: 0.45,
@@ -405,7 +405,7 @@ const SHIELD_COMBO: readonly [AttackSpec, AttackSpec, AttackSpec] = [
     heavy: false,
     createsTrace: false,
     interrupts: false,
-    lungeDist: 0.3,
+    lungeDist: 0,
     animKey: 'shield_bash'
   },
   {
@@ -426,7 +426,7 @@ const SHIELD_COMBO: readonly [AttackSpec, AttackSpec, AttackSpec] = [
     heavy: true,
     createsTrace: true,
     interrupts: false,
-    lungeDist: 0.35,
+    lungeDist: 0,
     animKey: 'shield_slam'
   }
 ];
@@ -723,7 +723,6 @@ export function getWeaponKit(kind: WeaponKind, sweepMod: SkillModId = 'none'): W
         kind: 'railgun',
         nameTh: 'เครื่องยิงหมุดแม่เหล็ก',
         roleTh: 'ระยะไกล 12m · เจาะแนว · วางสายสะดุด',
-        autoApproachRange: 10.5,
         combo: RAIL_COMBO,
         skills: RAIL_SKILLS
       };
@@ -732,7 +731,6 @@ export function getWeaponKit(kind: WeaponKind, sweepMod: SkillModId = 'none'): W
         kind: 'shield',
         nameTh: 'โล่ล้อเหล็ก',
         roleTh: 'แนวหน้า · เบียดฝูง · เรียกสายตา · ป้อมคุ้มกัน',
-        autoApproachRange: 1.6,
         combo: SHIELD_COMBO,
         skills: SHIELD_SKILLS
       };
@@ -741,7 +739,6 @@ export function getWeaponKit(kind: WeaponKind, sweepMod: SkillModId = 'none'): W
         kind: 'tuning_fork',
         nameTh: 'ส้อมเสียงยาว',
         roleTh: 'สนับสนุน · ฟื้นพลังปาร์ตี้ · ล้างสถานะ · โล่คลื่น',
-        autoApproachRange: 7.5,
         combo: FORK_COMBO,
         skills: FORK_SKILLS
       };
@@ -751,7 +748,6 @@ export function getWeaponKit(kind: WeaponKind, sweepMod: SkillModId = 'none'): W
         kind: 'baton',
         nameTh: 'กระบองพับคู่',
         roleTh: 'ประชิด · คอมโบไว · สวนกลับ · ปิดวง',
-        autoApproachRange: 1.5,
         combo: BATON_COMBO_SPECS,
         skills: [
           SKILL_1_INTERRUPT,

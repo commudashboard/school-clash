@@ -1,4 +1,4 @@
-// ระบบเติบโต LV 1–5+, กระเป๋า & สวมใส่ชุด 3D (4 อาวุธ), NPC ฝน, และแบ่งรางวัลปาร์ตี้ให้สายรักษาและแทงก์อย่างเป็นธรรม
+// ระบบเติบโต LV 1–100 ทักษะประจำสาย อุปกรณ์ และรางวัลปาร์ตี้
 
 import { syncPlayerDerivedCaps } from './combat';
 import { ENEMY_TEMPLATES } from './data/enemies';
@@ -7,8 +7,37 @@ import { PLAYER_RESPAWN, WORLD_NPCS } from './data/mapData';
 import { QUEST_STAGES } from './data/quests';
 import type { EnemyState, PlayerState, PlayerStats, QuestStage, SkillModId, WorldState } from './types';
 
-export const MAX_PHASE1_LEVEL = 5;
-export const EXP_TABLE: readonly number[] = [0, 110, 175, 260, 360, 9999];
+import { canLearn, expFor, forgeCost, FORGE_CAP, LEVEL_CAP, NODES, type Choice } from './training';
+
+export function develop(state:WorldState, choice:Choice, actor:PlayerState): boolean {
+  const path = actor.training.paths[actor.weaponKind];
+  if (actor.attack || actor.dashTimer > 0 || state.relay) {
+    state.events.push({type:'toast',playerId:actor.id,textTh:'หยุดโจมตีหรือพุ่งก่อนปรับอุปกรณ์และทักษะ'});
+    return false;
+  }
+  let textTh: string;
+  if (choice==='weapon' || choice==='armor') {
+    const rank = choice==='weapon' ? path.forge : actor.training.armor;
+    const {scrap,cores} = forgeCost(rank);
+    if (rank>=FORGE_CAP || getItemQty(state,'scrap_metal',actor)<scrap || getItemQty(state,'signal_core',actor)<cores) return false;
+    removeItemFromInventory(state,'scrap_metal',scrap,actor);
+    removeItemFromInventory(state,'signal_core',cores,actor);
+    if (choice==='weapon') path.forge++;
+    else actor.training.armor++;
+    textTh = (choice==='weapon'?'ตีบวกสายอาวุธ':'ตีบวกเกราะ') + ' +' + (rank+1);
+  } else if (choice==='reset') {
+    path.mask = 0;
+    textTh = 'คืนทักษะประจำสายแล้ว';
+  } else {
+    const node = NODES[choice];
+    if (!node || !canLearn(path.mask,choice) || actor.level<node.level || path.kills<node.kills) return false;
+    path.mask |= 1<<choice;
+    textTh = 'เรียน ' + node.name + ' · ' + node.text;
+  }
+  syncPlayerDerivedCaps(actor);
+  state.events.push({type:'toast',playerId:actor.id,textTh});
+  return true;
+}
 
 export function getItemQty(state: WorldState, itemId: string, actor: PlayerState = state.player): number {
   const entry = actor.inventory.find((i) => i.itemId === itemId);
@@ -49,12 +78,13 @@ export function removeItemFromInventory(
 }
 
 export function awardExp(state: WorldState, amount: number, actor: PlayerState = state.player): void {
-  if (amount <= 0 || actor.level >= MAX_PHASE1_LEVEL) return;
+  if (amount <= 0 || actor.level >= LEVEL_CAP) return;
   actor.exp += amount;
-  while (actor.level < MAX_PHASE1_LEVEL && actor.exp >= actor.expToNext) {
+  while (actor.level < LEVEL_CAP && actor.exp >= actor.expToNext) {
     actor.exp -= actor.expToNext;
     actor.level += 1;
-    actor.expToNext = EXP_TABLE[actor.level] ?? 9999;
+    actor.expToNext = expFor(actor.level);
+    if (actor.level === LEVEL_CAP) actor.exp = 0;
     actor.statPoints += 2;
     syncPlayerDerivedCaps(actor);
     actor.hp = actor.maxHp;
@@ -120,6 +150,9 @@ export function equipInventoryItem(
 
   syncPlayerDerivedCaps(actor);
   if (def.slot === 'weapon' && actor.weaponKind !== prevWeaponKind) {
+    actor.comboStep = 0;
+    actor.comboResetTimer = 0;
+    actor.bufferedStrike = undefined;
     actor.parryTimer = 0;
     actor.guardTimer = 0;
     actor.bastionTimer = 0;
@@ -258,18 +291,27 @@ export function handleEnemyDefeated(state: WorldState, enemy: EnemyState): void 
 
   for (const pl of state.players) {
     if (pl.targetEnemyId === enemy.id) {
+      if (pl.autoAttackTarget) pl.path = [];
       pl.targetEnemyId = null;
       pl.autoAttackTarget = false;
     }
   }
 
-  // แบ่งรางวัลให้สายรักษาและป้องกันด้วย: ใครอยู่ในระยะ 24m หรือมีแต้ม Damage/Healing/Blocked รับ EXP เต็ม!
+  // แบ่งรางวัลให้สายรักษาและป้องกันด้วย: ทุกคนในปาร์ตี้ที่อยู่ในระยะต่อสู้ <= 24m รับ EXP/แกนสัญญาณ/เศษโลหะเต็ม (กัน AFK นั่งในเขตปลอดภัย!)
   for (const pl of state.players) {
     const inRange = Math.hypot(pl.x - enemy.x, pl.z - enemy.z) <= 24.0;
-    const contributed = pl.contribution.damage > 0 || pl.contribution.healing > 0 || pl.contribution.blocked > 0;
-    if (inRange || contributed || state.players.length === 1) {
+    if (inRange || state.players.length === 1) {
       awardExp(state, tpl.expReward, pl);
-      // Co-op เพื่อนร่วมทีม (ไม่ใช่ host) รับเศษโลหะโดยตรงเมื่อมีส่วนร่วมฮีล/ป้องกัน/สู้
+      if (tpl.expReward > 0 && inRange && enemy.archetype !== 'boss_speaker') {
+        pl.training.paths[pl.weaponKind].kills++;
+        const cores = enemy.archetype==='pier_crane_boss' || enemy.archetype==='boss_stationmaster' ? 3
+          : enemy.archetype==='welder' || enemy.archetype==='pier_smuggler' || enemy.zone==='platform' ? 1 : 0;
+        if (cores) {
+          addItemToInventory(state,'signal_core',cores,pl);
+          state.events.push({type:'toast',playerId:pl.id,textTh:'ได้รับแกนสัญญาณ ×'+cores+' · ตีบวกที่ [I]'});
+        }
+      }
+      // Co-op เพื่อนร่วมทีม (ไม่ใช่ host) รับเศษโลหะโดยตรงเมื่ออยู่ในระยะสู้จริง
       if (state.players.length > 1 && pl.id !== state.player.id && enemy.archetype !== 'boss_speaker') {
         addItemToInventory(state, 'scrap_metal', enemy.archetype === 'welder' ? 2 : 1, pl);
       }
@@ -484,7 +526,7 @@ export function interactNearest(state: WorldState, actor: PlayerState = state.pl
         lines: [
           `มาถึงท่าเรือแล้วเหรอ ${actor.name}! ฉันทิ้งเบาะแสเทปไว้ตามโกดัง — ระวังระดับน้ำทะเลที่เปลี่ยนทุก 24 วิด้วยนะ`,
           tideTxt,
-          'สุดปลายท่ามี “เงาคนคุมเครนท่าเรือ” เฝ้าสัญญาณอยู่ ถ้ามาเป็นปาร์ตี้ 2–4 คน [P] ให้สายโล่ล้อเหล็กกด [3] เรียกสายตา แล้วสายส้อมเสียงกด [1] ปรับคลื่นฮีลทีมจะผ่านสบายมาก!'
+          'สุดปลายท่ามี “เงาคนคุมเครนท่าเรือ” เฝ้าสัญญาณอยู่ ถ้ามาเป็นปาร์ตี้ 2–8 คน [P] ให้สายโล่ล้อเหล็กกด [3] เรียกสายตา แล้วสายส้อมเสียงกด [1] ปรับคลื่นฮีลทีมจะผ่านสบายมาก!'
         ],
         actionLabel: '👥 เปิดหน้าต่างปาร์ตี้ Co-op [P]',
         actionKind: 'open_coop'
@@ -550,7 +592,7 @@ export function interactNearest(state: WorldState, actor: PlayerState = state.pl
         role: 'ผู้ดูแลวิทยุชุมชน',
         lines: [
           `ภารกิจตอนนี้: ${QUEST_STAGES[state.questStage].objectiveTh}`,
-          'ในปาร์ตี้ 2–4 คน [P] คุณสามารถเปิด “แชร์รอยเสียง Q” ให้เพื่อนช่วยกดระเบิดคลื่นประสานกันได้ด้วยนะ!'
+          'ในปาร์ตี้ 2–8 คน [P] คุณสามารถเปิด “แชร์รอยเสียง Q” ให้เพื่อนช่วยกดระเบิดคลื่นประสานกันได้ด้วยนะ!'
         ]
       }
     });
@@ -617,11 +659,11 @@ export function interactNearest(state: WorldState, actor: PlayerState = state.pl
       type: 'dialogue',
       playerId: actor.id,
       dialogue: {
-        speaker: 'กระดานนัดทีมอาสา Co-op (2–4 คน)',
+        speaker: 'กระดานนัดทีมอาสา Co-op (2–8 คน)',
         role: '3 กลุ่มอาสา · เซิร์ฟเวอร์ Authoritative',
         lines: [
           '• ช่างสะพาน (ตราประแจ / ผ้าโพกแขนส้ม) · นักจดเสียง (ตราม้วนเทป / เสื้อกั๊กคราม) · หน่วยไฟท้าย (ตราโคม / แถบสะท้อนเขียว)',
-          'กด [P] เพื่อสร้างหรือเข้าร่วมห้อง Co-op 2–4 คน แชร์รอยเสียง [Q] และแบ่งรางวัลให้สายฮีล/สายแทงก์อย่างเป็นธรรม!'
+          'กด [P] เพื่อสร้างหรือเข้าร่วมห้อง Co-op 2–8 คน แชร์รอยเสียง [Q] และแบ่งรางวัลให้สายฮีล/สายแทงก์อย่างเป็นธรรม!'
         ],
         actionLabel: '👥 เปิดหน้าต่าง Co-op [P]',
         actionKind: 'open_coop'
@@ -640,6 +682,9 @@ export function respawnPlayerAtCourtyard(state: WorldState, actor: PlayerState =
   actor.vz = 0;
   actor.path = [];
   actor.attack = null;
+  actor.bufferedStrike = undefined;
+  actor.comboStep = 0;
+  actor.comboResetTimer = 0;
   actor.dashTimer = 0;
   actor.dashIframeTimer = 0;
   actor.targetEnemyId = null;
@@ -672,9 +717,9 @@ export function respawnPlayerAtCourtyard(state: WorldState, actor: PlayerState =
   }
 
   // รีเซ็ตมินิบอสท่าเรือเฉพาะกรณีที่ยังไม่เคยปราบ และไม่มีผู้เล่นในโซนท่าเรือเหลืออยู่แล้ว
-  const anyAliveAtPier = state.players.some((pl) => pl.id !== actor.id && pl.hp > 0 && pl.x >= 52);
+  const anyAliveAtPier = state.players.some((pl) => pl.id !== actor.id && pl.hp > 0 && pl.x >= 52 && pl.x < 78);
   if (!anyAliveAtPier && !state.flags.pierBossDefeated) {
-    state.telegraphs = state.telegraphs.filter((t) => t.x < 52);
+    state.telegraphs = state.telegraphs.filter((t) => t.sourceEnemyId !== 'pier_crane_boss');
     for (const enemy of state.enemies) {
       if (enemy.archetype === 'pier_crane_boss') {
         enemy.hp = enemy.maxHp;

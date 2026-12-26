@@ -1,10 +1,13 @@
 // หน้าต่าง UI ภาษาไทย Phase 2:
-// - สร้างตัวละคร, กระเป๋าเปลี่ยนอาวุธ 4 สาย & ชุด 3D [I], ทักษะ & สเตตัส [K], แผนที่ 4 โซน + น้ำขึ้นลง [M], และปาร์ตี้ Co-op 2–4 คน [P]!
+// - สร้างตัวละคร, กระเป๋าเปลี่ยนอาวุธ 4 สาย & ชุด 3D [I], ทักษะ & สเตตัส [K], แผนที่ 5 โซน + น้ำขึ้นลง [M], และปาร์ตี้ Co-op 2–8 คน [P]!
 
 import { getDerivedStats } from '../nf/combat';
+import { canLearn, CLASSES, forgeCost, FORGE_CAP, NODES, skillCooldown, type Choice } from '../nf/training';
 import { FACTIONS, getItemDef } from '../nf/data/items';
 import { getWeaponKit } from '../nf/data/weapons';
 import type { NetStatus } from '../nf/netClient';
+import { PlazaPanel, escapeHtml } from './Plaza';
+import type { CommunityAction } from '../nf/community';
 import { getItemQty } from '../nf/progression';
 import type {
   AppearanceConfig,
@@ -18,12 +21,16 @@ import type {
 export type ActivePanelKind = 'create' | 'inventory' | 'skills' | 'map' | 'coop' | null;
 
 export interface PanelCallbacks {
+  onAuthenticate: (mode: 'register' | 'login', username: string, password: string) => void;
+  onSignOut: () => void;
+  onCommunity: (cmd: CommunityAction) => void;
   onStartNewGame: () => void;
   onLoadSavedGame: () => void;
   onUpdateAppearance: (name: string | undefined, appearance: Partial<AppearanceConfig>) => void;
   onEquipItem: (itemId: string) => void;
   onUnequipBack: () => void;
   onRotateHero: () => void;
+  onDevelop: (choice: Choice) => void;
   onAllocateStat: (stat: keyof PlayerStats) => void;
   onChooseSweepMod: (mod: Exclude<SkillModId, 'none'>) => void;
   onCreateCoopRoom: () => void;
@@ -46,15 +53,6 @@ const HAIR_OPTIONS: ReadonlyArray<{ id: ModelPartSource; label: string }> = [
 const HAIR_COLORS = ['#1c1826', '#3b2416', '#5a2a27', '#1e3a5f', '#78350f', '#cbd5e1'];
 const SKIN_TONES = ['#f7d7be', '#efc19c', '#dfa579', '#b87d56', '#8d5a3b'];
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function formatStatsBadge(itemId: string): string {
   const def = getItemDef(itemId);
   if (!def?.stats) return '';
@@ -68,6 +66,9 @@ function formatStatsBadge(itemId: string): string {
 }
 
 export class NfPanels {
+  private accountTab: 'guest' | 'register' | 'login' = 'guest';
+  private lastUsername = '';
+  readonly plaza = new PlazaPanel();
   public activePanel: ActivePanelKind = 'create';
   public activeDialogue: DialoguePrompt | null = null;
   private netStatus: NetStatus = { connected: false, roomCode: null, playerId: null, error: null };
@@ -78,12 +79,16 @@ export class NfPanels {
   ) {}
 
   public setNetStatus(status: NetStatus, state: WorldState): void {
+    if (status.account) this.accountTab = 'login';
+    this.plaza.tab = 0;
     this.netStatus = status;
     if (this.activePanel === 'coop') this.render(state, false);
   }
 
   public openPanel(kind: ActivePanelKind, state: WorldState, hasSave: boolean): void {
+    const changed = this.activePanel !== kind;
     this.activePanel = kind;
+    if (changed) this.root.querySelector('.nf-side-panel')?.scrollTo(0,0);
     this.render(state, hasSave);
   }
 
@@ -98,6 +103,7 @@ export class NfPanels {
   }
 
   public render(state: WorldState, hasSave: boolean): void {
+    const scroll = this.root.querySelector('.nf-side-panel')?.scrollTop;
     this.root.innerHTML = '';
 
     if (this.activePanel === 'create') {
@@ -114,6 +120,8 @@ export class NfPanels {
     } else if (this.activePanel === 'coop') {
       this.renderCoop(state);
     }
+    const currentPanel = this.root.querySelector('.nf-side-panel');
+    if (scroll && currentPanel) currentPanel.scrollTop = scroll;
 
     if (this.activeDialogue) {
       this.renderDialogue(this.activeDialogue);
@@ -127,8 +135,8 @@ export class NfPanels {
     panel.innerHTML = `
       <div class="nf-panel-head">
         <div>
-          <h2 class="nf-panel-title">📻 คืนคลื่นซ้อน · 22.17 น. (Phase 2)</h2>
-          <div style="font-size:12px;color:#94a3b8;">4 โซนต่อเนื่อง · 4 สายอาวุธ · เปลี่ยนชุด 3D จริง · ปาร์ตี้ Co-op 2–4 คน</div>
+          <h2 class="nf-panel-title">📻 คืนคลื่นซ้อน · 22.17 น.</h2>
+          <div style="font-size:12px;color:#94a3b8;">4 สายอาวุธ · ผจญภัย Co-op · ศึกส่งสัญญาณกลับบ้าน</div>
         </div>
         <button class="nf-mini-btn" data-act="rotate">🔄 หมุนตัว 3D</button>
       </div>
@@ -258,7 +266,7 @@ export class NfPanels {
     panel.className = 'nf-side-panel';
     panel.innerHTML = `
       <div class="nf-panel-head">
-        <h2 class="nf-panel-title">🎒 กระเป๋า · อาวุธ 4 สาย & ชุด 3D [I]</h2>
+        <h2 class="nf-panel-title">🎒 อุปกรณ์และตีบวก [I]</h2>
         <div style="display:flex;gap:6px;">
           <button class="nf-mini-btn" data-act="rotate">🔄 หมุนดูชุด 3D</button>
           <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
@@ -290,7 +298,22 @@ export class NfPanels {
       </div>
 
       <div>
-        <div class="nf-section-lbl">ของในกระเป๋า (เศษโลหะ: ${scrap}/5 ชิ้น)</div>
+        <div class="nf-section-lbl">ตีบวกสำเร็จแน่นอน · เศษโลหะ ${scrap} · แกนสัญญาณ ${getItemQty(state,'signal_core')}</div>
+        <div class="nf-bag-list">
+          ${(['weapon','armor'] as const).map(slot=>{
+            const weapon = slot==='weapon';
+            const rank = weapon ? p.training.paths[p.weaponKind].forge : p.training.armor;
+            const cost = forgeCost(rank);
+            const ok = rank<FORGE_CAP && scrap>=cost.scrap && getItemQty(state,'signal_core')>=cost.cores;
+            return `<div class="nf-bag-row"><div>
+              <div class="nf-bag-name">${weapon?CLASSES[p.weaponKind]:'เกราะทุกชุด'} +${rank} · ${weapon?'โจมตี':'ป้องกัน'} +${rank}</div>
+              <div class="nf-bag-desc">${rank>=FORGE_CAP?'ระดับสูงสุด':'ใช้เศษโลหะ '+cost.scrap+' และแกนสัญญาณ '+cost.cores}</div>
+              </div><button class="nf-mini-btn" data-forge="${slot}" ${ok?'':'disabled'}>ตีบวก</button></div>`;
+          }).join('')}
+        </div>
+        <div class="nf-bag-desc">รับแกนจากช่างเชื่อม กะลาสี บอส และศัตรูชานชาลา ระดับอาวุธแยกตามสาย เกราะใช้ร่วมทุกชุด</div>
+        ${p.weaponUpgradeLevel===0 && scrap>=2 ? '<div class="nf-bag-desc">ภารกิจลุงเมฆต้องใช้เศษโลหะ 5 ชิ้น ควรเก็บไว้ก่อนตีบวก</div>' : ''}
+        <div class="nf-section-lbl">ของในกระเป๋า</div>
         <div class="nf-bag-list" data-el="bag-list"></div>
       </div>
     `;
@@ -298,6 +321,9 @@ export class NfPanels {
     this.root.appendChild(panel);
     panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
     panel.querySelector('[data-act="rotate"]')?.addEventListener('click', () => this.cb.onRotateHero());
+    panel.querySelectorAll<HTMLButtonElement>('[data-forge]').forEach(btn=>{
+      btn.onclick = () => this.cb.onDevelop(btn.dataset.forge as Choice);
+    });
     panel.querySelector('[data-act="unequip-back"]')?.addEventListener('click', () => {
       this.cb.onUnequipBack();
       this.render(state, false);
@@ -342,6 +368,7 @@ export class NfPanels {
 
   private renderSkills(state: WorldState): void {
     const p = state.player;
+    const path = p.training.paths[p.weaponKind];
     const d = getDerivedStats(p);
     const kit = getWeaponKit(p.weaponKind, p.sweepMod);
 
@@ -353,7 +380,21 @@ export class NfPanels {
         <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
       </div>
 
-      <div class="nf-section-lbl">แต้มสถานะคงเหลือ: <span style="color:#facc15;font-size:16px;">${p.statPoints}</span> (คืนแต้มฟรีที่หุ่นซ้อม)</div>
+      <div class="nf-section-lbl">${CLASSES[p.weaponKind]} · Lv.${p.level} · ชำนาญ ${path.kills} ตัว</div>
+      <div class="nf-bag-desc">สลับอาชีพด้วยอาวุธ [I] · ฝึกพื้นฐาน → เลือกบุกหรือรับ → ชำนาญจังหวะ</div>
+      <div class="nf-bag-list">
+        ${NODES.map((node,i)=>{
+          const known = !!(path.mask & (1<<i));
+          const ready = canLearn(path.mask,i) && p.level>=node.level && path.kills>=node.kills;
+          return `<div class="nf-bag-row ${known?'equipped':''}">
+            <div><div class="nf-bag-name">${node.name} · ${node.text}</div>
+            <div class="nf-bag-desc">Lv.${node.level} · กำจัดศัตรูใกล้ตัว ${node.kills} ตัว</div></div>
+            <button class="nf-mini-btn" data-learn="${i}" ${ready?'':'disabled'}>${known?'เรียนแล้ว':ready?'เรียน':'ล็อก'}</button>
+          </div>`;
+        }).join('')}
+      </div>
+      <button class="nf-mini-btn" data-learn="reset" ${path.mask?'':'disabled'}>เลือกสายใหม่ฟรี</button>
+      <div class="nf-section-lbl">แต้มสถานะคงเหลือ · ${p.statPoints} (คืนแต้มฟรีที่หุ่นซ้อม)</div>
       <div class="nf-bag-list">
         <div class="nf-bag-row">
           <div>
@@ -365,7 +406,7 @@ export class NfPanels {
         <div class="nf-bag-row">
           <div>
             <div class="nf-bag-name">🏃 ความคล่องตัว (${p.stats.agility})</div>
-            <div class="nf-bag-desc">ความเร็ว: ${d.moveSpeed.toFixed(1)} → <b style="color:#4ade80">${(d.moveSpeed + 0.2).toFixed(1)} m/s</b> · ฟื้นกำลัง +0.8/วิ</div>
+            <div class="nf-bag-desc">ความเร็ว ${d.moveSpeed.toFixed(1)} → <b style="color:#4ade80">${(d.moveSpeed + (p.stats.agility<15?0.2:0)).toFixed(1)} m/s</b> · ฟื้นกำลัง +0.8/วิ</div>
           </div>
           <button class="nf-mini-btn" data-stat="agility" ${p.statPoints <= 0 ? 'disabled' : ''}>+1 อัป</button>
         </div>
@@ -407,7 +448,7 @@ export class NfPanels {
             (sp, i) => `
           <div class="nf-bag-row">
             <div>
-              <div class="nf-bag-name">[${i + 1}] ${sp.nameTh} (${sp.staminaCost} กำลัง · CD ${sp.cooldown} วิ)</div>
+              <div class="nf-bag-name">[${i + 1}] ${sp.nameTh} (${sp.staminaCost} กำลัง · CD ${skillCooldown(p,sp.cooldown)} วิ)</div>
               <div class="nf-bag-desc">${sp.descTh ?? ''}</div>
             </div>
           </div>`
@@ -418,6 +459,9 @@ export class NfPanels {
 
     this.root.appendChild(panel);
     panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
+    panel.querySelectorAll<HTMLButtonElement>('[data-learn]').forEach(btn=>{
+      btn.onclick = () => this.cb.onDevelop(btn.dataset.learn==='reset'?'reset':Number(btn.dataset.learn) as Choice);
+    });
     panel.querySelectorAll<HTMLButtonElement>('[data-stat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.cb.onAllocateStat(btn.dataset.stat as keyof PlayerStats);
@@ -434,15 +478,14 @@ export class NfPanels {
 
   private renderMap(state: WorldState): void {
     const p = state.player;
-    // แปลงพิกัดโลก X (-22..78 = 100m) -> 16..444, Z (-15..15) -> 20..220
-    const mx = (x: number) => 16 + ((x + 22) / 100) * 428;
+    const mx = (x: number) => 16 + ((x + 22) / 124) * 428;
     const mz = (z: number) => 20 + ((z + 15) / 30) * 200;
 
     const panel = document.createElement('div');
     panel.className = 'nf-side-panel';
     panel.innerHTML = `
       <div class="nf-panel-head">
-        <h2 class="nf-panel-title">🗺️ แผนที่ 4 โซน เมืองท่าศิลาเวหา [M]</h2>
+        <h2 class="nf-panel-title">🗺️ แผนที่ 5 โซน เมืองท่าศิลาเวหา [M]</h2>
         <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
       </div>
 
@@ -461,6 +504,10 @@ export class NfPanels {
         <text x="${mx(17)}" y="36" fill="#fcd34d" font-size="10" text-anchor="middle" font-weight="700">2. ตลาดใต้ราง</text>
         <text x="${mx(41)}" y="36" fill="#86efac" font-size="10" text-anchor="middle" font-weight="700">3. ฟุตซอล</text>
         <text x="${mx(65)}" y="36" fill="#67e8f9" font-size="10" text-anchor="middle" font-weight="700">4. ท่าเรือ</text>
+        <rect x="${mx(78)}" y="20" width="${mx(102)-mx(78)}" height="200" fill="#271934" stroke="#d8b4fe" />
+        <text x="${mx(90)}" y="36" fill="#e9d5ff" font-size="10" text-anchor="middle" font-weight="700">5. ชานชาลาร้าง</text>
+        <path d="M${mx(81)} 45H${mx(101)} M${mx(81)} 49H${mx(101)}" stroke="#d8b4fe" />
+        ${state.enemies.filter(e=>e.zone==='platform' && e.aiPhase!=='dead').map(e=>`<circle cx="${mx(e.x)}" cy="${mz(e.z)}" r="3" fill="#fb7185"/>`).join('')}
 
         <circle cx="${mx(-14.4)}" cy="${mz(-9.9)}" r="4.5" fill="#ef4444" />
         <circle cx="${mx(-5.4)}" cy="${mz(2.2)}" r="4" fill="#38bdf8" />
@@ -483,7 +530,8 @@ export class NfPanels {
 
       <div style="font-size:13px;color:#cbd5e1;line-height:1.6;">
         <div>🌊 <b>ระดับน้ำท่าเรือ:</b> ${state.tideHigh ? '<span style="color:#fb7185">น้ำขึ้น (ทางไม้ต่ำจมน้ำ — ใช้สะพานกลาง)</span>' : '<span style="color:#4ade80">น้ำลง (เดินอ้อมทางไม้ต่ำเหนือ–ใต้ได้)</span>'}</div>
-        <div>🟡 <b>จุดสีเหลือง:</b> ตัวคุณ (${p.x.toFixed(1)}m, ${p.z.toFixed(1)}m) · 🔵 <b>จุดสีฟ้า:</b> เพื่อนในปาร์ตี้</div>
+        <div>🟡 ตัวคุณ (${p.x.toFixed(1)}m, ${p.z.toFixed(1)}m) · 🔵 เพื่อนในปาร์ตี้</div>
+        <div>🔴 ศัตรูบนชานชาลา · เดินไปทางตะวันออกจากท่าเรือเพื่อหาแกนสัญญาณ</div>
       </div>
     `;
 
@@ -494,12 +542,37 @@ export class NfPanels {
   private renderCoop(state: WorldState): void {
     const p = state.player;
     const net = this.netStatus;
+    const account = net.account;
+    const character = account?.character;
+    const registering = this.accountTab === 'register';
+    const accountBox = account ? `
+      <div class="nf-profile">
+        <div><small>บัญชี · ${escapeHtml(account.username)}</small>
+          <strong>${character ? escapeHtml(character.name) + ' · LV ' + character.level + ' · ชนะ ' + character.wins + ' ครั้ง'
+            : 'สร้างตัวละคร ' + escapeHtml(p.name) + ' เมื่อเข้าห้องครั้งแรก'}</strong>
+        </div>
+        <button class="nf-mini-btn" data-act="logout">ออกจากระบบ</button>
+      </div>` : `
+      <nav class="pl-nav" aria-label="เลือกวิธีเข้าห้อง">
+        <button data-mode="guest" class="${this.accountTab === 'guest' ? 'active' : ''}">ผู้เยี่ยมชม</button>
+        <button data-mode="login" class="${this.accountTab === 'login' ? 'active' : ''}">เข้าสู่ระบบ</button>
+        <button data-mode="register" class="${registering ? 'active' : ''}">สมัครบัญชี</button>
+      </nav>`;
+    const credentials = `
+      <form class="nf-account-form" data-el="account-form">
+        <p>${registering ? 'บัญชีใหม่เริ่มที่เลเวล 1 แยกจากตัวละครผู้เยี่ยมชมและเซฟเล่นเดี่ยว ใช้รหัสผ่านเฉพาะเกมนี้' :
+          'กลับมาใช้ตัวละครและอุปกรณ์เดิมบนเซิร์ฟเวอร์นี้ได้ แม้เปลี่ยนเบราว์เซอร์'}</p>
+        <label>ชื่อบัญชี<input class="nf-input" name="username" autocomplete="username" required pattern="[A-Za-z0-9_]{3,24}" maxlength="24" placeholder="ภาษาอังกฤษ ตัวเลข หรือ _ จำนวน 3–24 ตัว" value="${escapeHtml(this.lastUsername)}"></label>
+        <label>รหัสผ่าน<input class="nf-input" type="password" name="password" autocomplete="${registering ? 'new-password' : 'current-password'}" required minlength="12" maxlength="128" placeholder="12–128 ตัวอักษร"></label>
+        ${registering ? '<label>ยืนยันรหัสผ่าน<input class="nf-input" type="password" name="confirm" autocomplete="new-password" required maxlength="128"></label>' : ''}
+        <button class="nf-primary-btn" type="submit">${registering ? 'สมัครบัญชีใหม่' : 'เข้าสู่ระบบเพื่อเลือกห้อง'}</button>
+      </form>`;
 
     const panel = document.createElement('div');
     panel.className = 'nf-side-panel';
     panel.innerHTML = `
       <div class="nf-panel-head">
-        <h2 class="nf-panel-title">👥 ปาร์ตี้ออนไลน์ Co-op (2–4 คน) [P]</h2>
+        <h2 class="nf-panel-title">ลานวิทยุ · ออนไลน์ [P]</h2>
         <button class="nf-close-btn" data-act="close">ปิด [Esc]</button>
       </div>
 
@@ -509,19 +582,20 @@ export class NfPanels {
         net.connected
           ? `
         <div class="nf-slot-card" style="border-color:#4ade80;">
-          <div class="nf-slot-lbl">🟢 เชื่อมต่อ Authoritative Server แล้ว</div>
-          <div class="nf-slot-val" style="font-size:18px;color:#facc15;">รหัสห้อง: ${escapeHtml(net.roomCode ?? '')} (${state.players.length}/4 คน)</div>
+          <div class="nf-slot-lbl">เชื่อมต่อแล้ว · ${account ? 'บัญชี ' + escapeHtml(account.username) : 'ผู้เยี่ยมชม'}</div>
+          <div class="nf-slot-val" style="font-size:18px;color:#facc15;">รหัสห้อง: ${escapeHtml(net.roomCode ?? '')} (${state.players.length}/8 คน)</div>
           <div style="font-size:12px;color:#94a3b8;margin-top:4px;">เปิดแท็บเบราว์เซอร์อีกหน้าแล้วกรอกรหัส <b>${escapeHtml(net.roomCode ?? '')}</b> เพื่อทดสอบเล่น Co-op ด้วยกันได้เลย!</div>
         </div>
-        <button class="nf-secondary-btn" data-act="leave-room">ออกจากห้อง (กลับโหมดเล่นเดี่ยว)</button>
+        <button class="nf-secondary-btn" data-act="leave-room">${account ? 'ออกจากห้องและออกจากระบบ' : 'ออกจากห้อง'} · กลับโหมดเล่นเดี่ยว</button>
       `
-          : `
+          : net.busy ? '<div class="nf-profile" role="status">กำลังติดต่อเซิร์ฟเวอร์… <button class="nf-mini-btn" data-act="logout">ยกเลิก</button></div>'
+          : !account && this.accountTab !== 'guest' ? accountBox + credentials : accountBox + `
         <div style="font-size:13px;color:#cbd5e1;line-height:1.5;">
-          เซิร์ฟเวอร์ Authoritative ตรวจตำแหน่ง ระยะโจมตี คูลดาวน์ การใช้รอยเสียง [Q] ร่วมกัน และแบ่งรางวัลให้สายรักษา/ป้องกัน (รันที่ <code>ws://127.0.0.1:8787</code>)
+          สร้างหรือเข้าห้องเพื่อพบเพื่อนจากทุกห้อง เข้าชมรม แลกของ หรือแข่งคุ้มกันรถวิทยุ เซฟออนไลน์แยกจากเกมเล่นเดี่ยว
         </div>
-        <button class="nf-primary-btn" data-act="create-room">✨ สร้างห้อง Co-op ใหม่ (2–4 คน)</button>
+        <button class="nf-primary-btn" data-act="create-room">✨ สร้างห้อง Co-op ใหม่ (2–8 คน)</button>
         <div style="display:flex;gap:8px;">
-          <input class="nf-input" data-el="room-code-input" maxlength="6" placeholder="กรอกรหัสห้อง 4 หลัก เช่น 4821" />
+          <input class="nf-input" data-el="room-code-input" maxlength="4" inputmode="numeric" placeholder="กรอกรหัสห้อง 4 หลัก เช่น 4821" />
           <button class="nf-mini-btn" data-act="join-room" style="padding:0 16px;">เข้าร่วม</button>
         </div>
       `
@@ -570,6 +644,36 @@ export class NfPanels {
     this.root.appendChild(panel);
     panel.querySelector('[data-act="close"]')?.addEventListener('click', () => this.cb.onClosePanel());
     panel.querySelector('[data-act="create-room"]')?.addEventListener('click', () => this.cb.onCreateCoopRoom());
+    panel.querySelector('[data-act="logout"]')?.addEventListener('click', () => this.cb.onSignOut());
+    panel.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(btn => {
+      btn.onclick = () => {
+        this.accountTab = btn.dataset.mode as typeof this.accountTab;
+        this.netStatus = {...this.netStatus, error: null};
+        panel.scrollTop = 0;
+        this.render(state, false);
+      };
+    });
+    const form = panel.querySelector<HTMLFormElement>('[data-el="account-form"]');
+    if (form) {
+      const repeat = form.querySelector<HTMLInputElement>('[name="confirm"]');
+      form.oninput = () => repeat?.setCustomValidity('');
+      form.onsubmit = ev => {
+        ev.preventDefault();
+        const password = form.querySelector<HTMLInputElement>('[name="password"]')!;
+        if (repeat && password.value !== repeat.value) {
+          repeat.setCustomValidity('รหัสผ่านไม่ตรงกัน');
+          repeat.reportValidity();
+          return;
+        }
+        this.lastUsername = form.querySelector<HTMLInputElement>('[name="username"]')!.value;
+        this.cb.onAuthenticate(registering ? 'register' : 'login', this.lastUsername, password.value);
+        form.reset();
+      };
+    }
+    if (net.connected) this.plaza.mount(panel, state, this.cb.onCommunity, () => {
+      panel.scrollTop = 0;
+      this.render(state, false);
+    });
     panel.querySelector('[data-act="leave-room"]')?.addEventListener('click', () => this.cb.onLeaveCoopRoom());
     panel.querySelector('[data-act="join-room"]')?.addEventListener('click', () => {
       const code = panel.querySelector<HTMLInputElement>('[data-el="room-code-input"]')?.value.trim() || '';
